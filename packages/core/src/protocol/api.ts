@@ -15,8 +15,10 @@ export const RuntimeConfig = z.object({
   iotEndpoint: z.string().min(10).max(255),
   identityPoolId: z.string().regex(/^[a-z]{2}(-[a-z]+)+-\d:[0-9a-f-]{36}$/),
   apiBaseUrl: z.url(),
-  /** Amazon Location Maps style descriptor URL, including the referrer-restricted API key. */
+  /** Amazon Location Maps style descriptor URL (Standard, light), including the referrer-restricted API key. */
   mapStyleUrl: z.url(),
+  /** Amazon Location satellite imagery style with roads and labels (Hybrid), same key. */
+  satelliteStyleUrl: z.url().optional(),
   /** Optional operator sign-in (Cognito User Pool). */
   userPoolId: z.string().optional(),
   userPoolClientId: z.string().optional(),
