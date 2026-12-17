@@ -9,8 +9,17 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@aws-crypto/sha256-js": "^6.0.1",
+    "@aws-sdk/client-amplify": "^3.1192.0",
     "@aws-sdk/client-cloudformation": "^3.1192.0",
+    "@aws-sdk/client-cognito-identity": "^3.1192.0",
+    "@aws-sdk/client-iot-data-plane": "^3.1192.0",
+    "@aws-sdk/client-location": "^3.1192.0",
     "@aws-sdk/client-polly": "^3.1192.0",
-    "@kk/core": "^0.1.0"
+    "@aws-sdk/credential-providers": "^3.1192.0",
+    "@kk/core": "^0.1.0",
+    "@smithy/signature-v4": "^5.7.6",
+    "fflate": "^0.8.4",
+    "mqtt": "^5.18.0"
   }
 }
