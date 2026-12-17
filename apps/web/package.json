@@ -1,0 +1,51 @@
+{
+  "name": "@kk/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kohra Kavach progressive web app: Drive mode, Control Room, Fog Lab.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@aws-crypto/sha256-js": "^6.0.1",
+    "@aws-sdk/client-cognito-identity": "^3.1192.0",
+    "@aws-sdk/credential-provider-cognito-identity": "^3.973.1",
+    "@deck.gl/core": "^9.4.2",
+    "@deck.gl/layers": "^9.4.2",
+    "@deck.gl/mapbox": "^9.4.2",
+    "@fontsource-variable/archivo": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/noto-sans-devanagari": "^5.3.2",
+    "@kk/core": "^0.1.0",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
+    "@smithy/signature-v4": "^5.7.6",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.94.0",
+    "maplibre-gl": "^6.22.0",
+    "motion": "^15.0.3",
+    "mqtt": "^5.18.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router": "^8.5.5",
+    "recharts": "^3.11.3",
+    "three": "^0.187.0",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.4",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}

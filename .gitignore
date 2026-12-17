@@ -1,0 +1,35 @@
+# dependencies and builds
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# AWS CDK
+cdk.out/
+cdk.context.json
+
+# tests
+test-results/
+playwright-report/
+blob-report/
+
+# secrets and local config (never commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+apps/web/public/config.json
+
+# OS and editors
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# local artifacts
+*.log
+tmp/
+.cache/
