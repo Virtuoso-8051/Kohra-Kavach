@@ -15,28 +15,32 @@ test.beforeAll(() => {
   if (dir) mkdirSync(dir, { recursive: true });
 });
 
-test('landing hero and safe speed section (desktop)', async ({ page }) => {
+test('landing v2 (desktop)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
-  await expect(page.getByTestId('cta-drive')).toBeVisible();
-  await page.waitForTimeout(1500);
-  await page.screenshot({ path: shot('landing-hero') });
+  await expect(page.getByTestId('hero-scene')).toBeVisible();
+  await page.waitForTimeout(6500); // preloader, headline reveal and a few seconds of the 3D loop
+  await page.screenshot({ path: shot('v2-hero') });
+  await page.mouse.wheel(0, 360);
+  await page.waitForTimeout(2500);
+  await page.screenshot({ path: shot('v2-hero-scene') });
+  await page.goto('/#story');
+  await page.waitForTimeout(500);
+  await page.getByTestId('how-step-3').click();
+  await page.waitForTimeout(3500);
+  await page.screenshot({ path: shot('v2-story') });
   await page.goto('/#safe-speed');
   await page.getByTestId('visibility-slider').fill('50');
   await page.locator('#safe-speed').scrollIntoViewIfNeeded();
-  await page.waitForTimeout(900);
-  await page.locator('#safe-speed').screenshot({ path: shot('landing-safe-speed') });
-  for (const [id, name] of [
-    ['how', 'landing-how-it-works'],
-    ['aws', 'landing-aws'],
-    ['problem', 'landing-problem'],
-    ['proof', 'landing-proof'],
-  ] as const) {
-    const section = page.locator(`#${id}`);
-    await section.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(1800); // scroll reveals and count-ups
-    await section.screenshot({ path: shot(name) });
-  }
+  await page.waitForTimeout(3000);
+  await page.locator('#safe-speed').screenshot({ path: shot('v2-safe-speed') });
+  await page.locator('#aws').scrollIntoViewIfNeeded();
+  await page.getByTestId('node-iot').hover();
+  await page.waitForTimeout(1800);
+  await page.locator('#aws').screenshot({ path: shot('v2-aws') });
+  await page.locator('#limits').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1500);
+  await page.locator('#limits').screenshot({ path: shot('v2-limits') });
 });
 
 test.describe('phone', () => {

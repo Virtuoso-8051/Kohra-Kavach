@@ -1,5 +1,5 @@
 import { ArrowRight, ArrowUpRight } from 'lucide-react';
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ButtonHTMLAttributes, PointerEvent, ReactNode } from 'react';
 import { Link } from 'react-router';
 import { cn } from '../lib/cn';
 
@@ -9,7 +9,7 @@ type Size = 'md' | 'lg';
 interface CommonProps {
   variant?: Variant;
   size?: Size;
-  /** Show the separate arrow tile (the design's signature). Default true. */
+  /** Show the raised arrow tile (the design's signature). Default true. */
   arrow?: boolean;
   /** Use an up-right arrow (opens something outside the page). */
   external?: boolean;
@@ -17,30 +17,40 @@ interface CommonProps {
   children: ReactNode;
 }
 
-const base =
-  'group inline-flex items-stretch overflow-hidden rounded-[2px] font-medium transition-[transform,box-shadow] duration-200 ease-out-soft active:translate-y-px focus-visible:outline-offset-4';
+const MAX_TILT_DEG = 9;
 
-function classes({ variant = 'primary', size = 'md', className }: CommonProps): {
-  root: string;
-  label: string;
-  tile: string;
-} {
+/** Tilts a 3D button towards the pointer (CSS variables only: no re-render, compositor friendly). */
+export const tiltHandlers = {
+  onPointerMove(e: PointerEvent<HTMLElement>) {
+    if (e.pointerType === 'touch') return;
+    const el = e.currentTarget;
+    const r = el.getBoundingClientRect();
+    const px = (e.clientX - r.left) / r.width - 0.5;
+    const py = (e.clientY - r.top) / r.height - 0.5;
+    el.style.setProperty('--ry', `${(px * 2 * MAX_TILT_DEG).toFixed(2)}deg`);
+    el.style.setProperty('--rx', `${(-py * 2 * MAX_TILT_DEG).toFixed(2)}deg`);
+  },
+  onPointerLeave(e: PointerEvent<HTMLElement>) {
+    e.currentTarget.style.setProperty('--rx', '0deg');
+    e.currentTarget.style.setProperty('--ry', '0deg');
+  },
+};
+
+function classes({ variant = 'primary', size = 'md', className }: CommonProps) {
   const h = size === 'lg' ? 'min-h-14 text-[17px]' : 'min-h-12 text-[15px]';
   return {
     root: cn(
-      base,
+      'btn3d group inline-flex items-stretch overflow-hidden rounded-[10px] font-semibold focus-visible:outline-offset-4',
+      variant === 'primary' ? 'btn3d-primary' : 'btn3d-glass',
       h,
-      variant === 'primary'
-        ? 'bg-ink-900 text-white hover:shadow-lift'
-        : 'border border-ink-900 bg-transparent text-ink-900 hover:bg-white',
       className,
     ),
     label: cn('flex items-center px-5', size === 'lg' && 'px-6'),
     tile: cn(
-      'flex aspect-square items-center justify-center transition-colors duration-200',
+      'm-1.5 flex aspect-square items-center justify-center rounded-[7px] transition-transform duration-200',
       variant === 'primary'
-        ? 'bg-brand-500 text-white group-hover:bg-brand-600'
-        : 'border-l border-ink-900 text-ink-900 group-hover:bg-ink-900 group-hover:text-white',
+        ? 'bg-white/20 shadow-[0_1px_0_rgb(255_255_255/0.45)_inset,0_0_0_1px_rgb(255_255_255/0.25)]'
+        : 'bg-ink-900 text-white',
     ),
   };
 }
@@ -62,7 +72,7 @@ interface LinkButtonProps extends CommonProps {
   'data-testid'?: string;
 }
 
-/** Rectangular pill button with a separate arrow tile. Renders a router Link, an anchor or a button. */
+/** Tactile 3D button with a raised arrow tile. Renders a router Link, an anchor or a button. */
 export function Button(
   props: LinkButtonProps & Omit<ButtonHTMLAttributes<HTMLButtonElement>, keyof LinkButtonProps>,
 ) {
@@ -80,7 +90,13 @@ export function Button(
   );
   if (to) {
     return (
-      <Link to={to} className={c.root} data-testid={rest['data-testid']} onClick={rest.onClick}>
+      <Link
+        to={to}
+        className={c.root}
+        data-testid={rest['data-testid']}
+        onClick={rest.onClick}
+        {...tiltHandlers}
+      >
         {inner}
       </Link>
     );
@@ -91,6 +107,7 @@ export function Button(
         href={href}
         className={c.root}
         data-testid={rest['data-testid']}
+        {...tiltHandlers}
         {...(external ? { target: '_blank', rel: 'noreferrer noopener' } : {})}
       >
         {inner}
@@ -98,7 +115,7 @@ export function Button(
     );
   }
   return (
-    <button type="button" className={c.root} {...rest}>
+    <button type="button" className={c.root} {...tiltHandlers} {...rest}>
       {inner}
     </button>
   );
@@ -121,7 +138,7 @@ export function LinkArrow({
   'data-testid'?: string;
 }) {
   const cls = cn(
-    'group inline-flex items-center gap-2 text-[15px] font-medium text-ink-900 underline decoration-mist-300 decoration-1 underline-offset-[6px] transition-colors hover:decoration-brand-500 hover:text-brand-600',
+    'group inline-flex items-center gap-2 text-[15px] font-medium text-ink-900 underline decoration-ink-400/50 decoration-1 underline-offset-[6px] transition-colors hover:text-brand-600 hover:decoration-brand-500',
     className,
   );
   const icon = <Arrow external={external} />;

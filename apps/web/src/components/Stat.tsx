@@ -58,7 +58,12 @@ export function Stat({
   className?: string;
 }) {
   return (
-    <div className={cn('flex flex-col', className)}>
+    <div
+      className={cn(
+        'glass flex h-full flex-col rounded-[18px] p-6 transition-transform duration-300 hover:-translate-y-1 sm:p-8',
+        className,
+      )}
+    >
       <p className="display-tight text-[clamp(3.2rem,7vw,6rem)] text-ink-900">
         {prefix}
         <CountUp to={value} {...(format ? { format } : {})} />

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { watchForUpdates } from '../src/lib/pwaUpdate';
+import { shouldAutoApply, watchForUpdates } from '../src/lib/pwaUpdate';
 
 function fakeDoc() {
   const listeners = new Set<() => void>();
@@ -41,5 +41,14 @@ describe('watchForUpdates', () => {
     await Promise.resolve();
     expect(update).toHaveBeenCalledTimes(1);
     stop();
+  });
+});
+
+describe('shouldAutoApply', () => {
+  it('activates a waiting update on navigation, except during a drive', () => {
+    expect(shouldAutoApply('/lab', true)).toBe(true);
+    expect(shouldAutoApply('/', true)).toBe(true);
+    expect(shouldAutoApply('/drive', true)).toBe(false);
+    expect(shouldAutoApply('/lab', false)).toBe(false);
   });
 });

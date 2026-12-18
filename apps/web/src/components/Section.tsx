@@ -1,53 +1,45 @@
 import type { ReactNode } from 'react';
 import { cn } from '../lib/cn';
 
-/**
- * A landing-page section framed by thin dotted technical grid lines, with the numbered marker
- * "• 01 LABEL" (brand square + uppercase label).
- */
+export type Tint = 'none' | 'sky' | 'teal' | 'lav' | 'warm';
+
+const TINT: Record<Tint, string> = {
+  none: '',
+  sky: 'bg-[linear-gradient(180deg,transparent,rgb(160_196_245/0.28)_40%,transparent)]',
+  teal: 'bg-[linear-gradient(180deg,transparent,rgb(120_214_200/0.26)_40%,transparent)]',
+  lav: 'bg-[linear-gradient(180deg,transparent,rgb(170_156_245/0.26)_40%,transparent)]',
+  warm: 'bg-[linear-gradient(180deg,transparent,rgb(250_212_160/0.3)_40%,transparent)]',
+};
+
+/** A landing-page section: a soft colour wash over the living background, numbered marker "• 01". */
 export function Section({
   id,
   index,
   label,
   children,
   className,
-  tone = 'plain',
+  tint = 'none',
   labelledBy,
+  bare = false,
 }: {
   id?: string;
   index?: number;
   label: string;
   children: ReactNode;
   className?: string;
-  tone?: 'plain' | 'haze' | 'white';
+  tint?: Tint;
   labelledBy?: string;
+  /** No inner padding wrapper (the child manages its own layout, e.g. a sticky scroll story). */
+  bare?: boolean;
 }) {
   return (
-    <section
-      id={id}
-      aria-labelledby={labelledBy}
-      className={cn(
-        'relative',
-        tone === 'haze' && 'haze',
-        tone === 'white' && 'bg-white',
-        className,
-      )}
-    >
-      <div className="relative mx-auto max-w-[1320px] px-5 sm:px-8">
-        <div
-          aria-hidden
-          className="dotted-v pointer-events-none absolute inset-y-0 left-5 w-px sm:left-8"
-        />
-        <div
-          aria-hidden
-          className="dotted-v pointer-events-none absolute inset-y-0 right-5 w-px sm:right-8"
-        />
-        <div className="relative px-5 py-20 sm:px-10 sm:py-28">
+    <section id={id} aria-labelledby={labelledBy} className={cn('relative', TINT[tint], className)}>
+      <div className="mx-auto max-w-[1320px] px-5 sm:px-8">
+        <div className={cn('relative', bare ? 'pt-20 sm:pt-28' : 'py-20 sm:px-4 sm:py-28')}>
           <SectionLabel index={index}>{label}</SectionLabel>
           {children}
         </div>
       </div>
-      <div aria-hidden className="dotted-h absolute inset-x-0 bottom-0 h-px" />
     </section>
   );
 }
@@ -55,7 +47,10 @@ export function Section({
 export function SectionLabel({ index, children }: { index?: number; children: ReactNode }) {
   return (
     <p className="label-caps mb-8 flex items-center gap-3 text-ink-600">
-      <span aria-hidden className="size-1.5 bg-brand-500" />
+      <span
+        aria-hidden
+        className="size-2 rounded-[2px] bg-brand-500 shadow-[0_0_10px_rgb(14_118_255/0.7)]"
+      />
       {index !== undefined && (
         <span className="tabular text-ink-400">{String(index).padStart(2, '0')}</span>
       )}
