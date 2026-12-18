@@ -25,5 +25,5 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       # Workspaces are added here as they land (core first).
-      - run: npm run typecheck -w @kk/core
-      - run: npm test -w @kk/core
+      - run: npm run typecheck -w @kk/core -w @kk/services -w @kk/infra -w @kk/tools
+      - run: npm test -w @kk/core -w @kk/services -w @kk/infra -w @kk/tools
