@@ -3,6 +3,7 @@ import { Outlet, ScrollRestoration, useLocation } from 'react-router';
 import { Footer } from '../components/Footer';
 import { Header } from '../components/Header';
 import { Preloader } from '../components/Preloader';
+import { UpdatePrompt } from '../components/UpdatePrompt';
 import { useBootStore } from '../lib/boot';
 
 /** Drive mode owns the whole screen (no site header or footer). */
@@ -27,6 +28,7 @@ export function RootLayout() {
       <Outlet />
       {!immersive && <Footer />}
       <ScrollRestoration />
+      <UpdatePrompt />
     </>
   );
 }

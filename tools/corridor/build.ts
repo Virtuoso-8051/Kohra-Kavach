@@ -10,6 +10,9 @@
  *                                  carriageways are given as lists of OSM way ids ("/" separates them);
  *                                  --source-relation <id> records the NH route relation the ways belong to.
  *
+ *                                  --clip-around lon,lat --clip-radius-m 1500 keeps only the part of each carriageway within that
+ *                                  chainage distance of the point (for a short test stretch of a longer road).
+ *
  * Options: --relations a,b  --id  --name  --name-hi  --towards-south  --towards-north
  *          --refresh (ignore the download cache)  --dry-run (print the summary only)
  *
@@ -32,6 +35,8 @@ import {
   geoParams,
   lineFromGeoJson,
   loadCorridor,
+  projectToPolyline,
+  slicePolyline,
   wayDirection,
 } from '@kk/core';
 import type { BuildResult, Corridor, OsmElement, OsmWay, StitchGap } from '@kk/core';
@@ -70,6 +75,8 @@ const { values: args } = parseArgs({
     ways: { type: 'string' },
     'divided-ways': { type: 'string' },
     'source-relation': { type: 'string' },
+    'clip-around': { type: 'string' },
+    'clip-radius-m': { type: 'string' },
     coords: { type: 'string' },
     attribution: { type: 'string' },
     refresh: { type: 'boolean', default: false },
@@ -148,7 +155,7 @@ function printSummary(result: BuildResult, bridged: string[]): void {
   for (const r of report.carriageways) {
     const cw = corridor.carriageways.find((c) => c.id === r.id)!;
     console.log(`  ${r.id} ${cw.towards}${r.relationId ? ` (relation ${r.relationId})` : ''}`);
-    console.log(`    length ${km(r.lengthM)}, vertices ${r.rawVertices} -> ${cw.coords.length} after simplification`);
+    console.log(`    length ${km(cw.lengthM)}${cw.lengthM < r.lengthM - 1 ? ` (clipped from ${km(r.lengthM)})` : ''}, vertices ${r.rawVertices} -> ${cw.coords.length} after simplification`);
     console.log(`    max simplification deviation ${r.maxSimplifyDeviationM.toFixed(2)} m, max chainage error ${r.maxChainageErrorM.toFixed(3)} m`);
     console.log(`    ways used ${r.waysUsed}, dropped ${r.droppedWays.length}${r.droppedWays.length ? ` (${r.droppedWays.map((d) => `${d.wayId}: ${d.reason}`).join(', ')})` : ''}`);
     for (const f of r.droppedFragments) console.log(`    dropped fragment of ${f.ways.length} ways, ${km(f.lengthM)}: no opposite carriageway alongside`);
@@ -238,6 +245,22 @@ npx tsx tools/corridor/build.ts --divided-ways 1499802985,1499802967,1499802987,
 \`\`\`
 
 Data © OpenStreetMap contributors (ODbL), as above.
+
+## Locality Road, Locality (\`zone-street.json\`)
+
+Test stretch for the Locality (City) field tests: the Locality A-Locality B road along the test-highway-b railway,
+past Locality Hospital (OSM node 7525917716), which Google Maps labels "Locality Rd". OSM maps it as the
+same Highway A carriageways as \`test-highway-b\` (OSM has a one-way tertiary service-road pair, ways 1499802989
+and 1499802991, directly beneath the flyover, within about 10 m of it). It is the same ways clipped to
+1.5 km (along the road) either side of the hospital; the divided road ends 0.3 km north of the
+hospital at the Locality junction, so the stretch is 1.83 km long. \`sb\` is towards Locality / Locality,
+\`nb\` towards City. Rebuild:
+
+\`\`\`
+npx tsx tools/corridor/build.ts --divided-ways 1499802985,1499802967,1499802987,1499802961/1499802962,1499802988,315478895,1499802986 --id zone-street --name "Locality Road (Locality)" --name-hi "इलाका रोड (इलाका)" --towards-south "towards Locality / Locality" --towards-north "towards City" --source-relation 5775997 --clip-around 85.1271969,25.5766307 --clip-radius-m 1500
+\`\`\`
+
+Data © OpenStreetMap contributors (ODbL), as above.
 `;
   writeFileSync(join(OUT_DIR, 'README.md'), text);
   writeFileSync(
@@ -314,6 +337,33 @@ async function buildYamunaLike(): Promise<{ result: BuildResult; bridged: string
   return { result: buildDividedCorridor(named), bridged };
 }
 
+/** Keeps the part of each carriageway within radiusM (along the road) of the projection of a point. */
+function clipCorridor(c: Corridor, lon: number, lat: number, radiusM: number): Corridor {
+  if (!(radiusM > 0)) throw new Error('--clip-radius-m must be positive');
+  const p = geoParams();
+  const round = (v: number) => Math.round(v * 10 ** p.coordDecimals) / 10 ** p.coordDecimals;
+  const shifts = new Map<string, number>();
+  const carriageways = c.carriageways.map((cw) => {
+    const at = projectToPolyline(cw, lat, lon).chainageM;
+    const from = Math.max(0, at - radiusM);
+    const slice = slicePolyline(cw, from, at + radiusM);
+    shifts.set(cw.id, from);
+    const cumM = slice.cumM.map((m) => Math.round(m * 100) / 100);
+    return { ...cw, lengthM: cumM.at(-1)!, coords: slice.coords.map(([x, y]) => [round(x), round(y)] as [number, number]), cumM };
+  });
+  const exclusions = c.exclusions.flatMap((z) => {
+    const cw = carriageways.find((w) => w.id === z.cw)!;
+    const off = shifts.get(z.cw)!;
+    const fromM = Math.max(0, z.fromM - off);
+    const toM = Math.min(cw.lengthM, z.toM - off);
+    return toM > fromM ? [{ ...z, fromM, toM }] : [];
+  });
+  const xs = carriageways.flatMap((w) => w.coords.map((q) => q[0]));
+  const ys = carriageways.flatMap((w) => w.coords.map((q) => q[1]));
+  const bbox: Corridor['bbox'] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  return loadCorridor({ ...c, carriageways, exclusions, bbox });
+}
+
 /** Divided road given as two lists of OSM ways (one per carriageway), wrapped in two synthetic relations. */
 async function buildDividedFromWays(): Promise<{ result: BuildResult; bridged: string[] }> {
   if (!args.id || !args.name) throw new Error('--divided-ways needs --id and --name');
@@ -336,7 +386,12 @@ async function buildDividedFromWays(): Promise<{ result: BuildResult; bridged: s
     builtMs: Date.now(),
   });
   const real = args['source-relation'] ? [Number(args['source-relation'])] : [];
-  const corridor = loadCorridor({ ...result.corridor, source: { ...result.corridor.source, osmRelationIds: real } });
+  let corridor = loadCorridor({ ...result.corridor, source: { ...result.corridor.source, osmRelationIds: real } });
+  if (args['clip-around']) {
+    const [lon, lat] = args['clip-around'].split(',').map(Number);
+    if (lon === undefined || lat === undefined || !Number.isFinite(lon) || !Number.isFinite(lat)) throw new Error('--clip-around needs lon,lat');
+    corridor = clipCorridor(corridor, lon, lat, Number(args['clip-radius-m'] ?? 1500));
+  }
   return {
     result: { ...result, corridor },
     bridged: [`source: OSM ways ${lists[0]!.join(', ')} (carriageway 1) and ${lists[1]!.join(', ')} (carriageway 2) (${OSM_ATTRIBUTION})`],

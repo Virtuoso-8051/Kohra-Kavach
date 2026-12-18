@@ -41,8 +41,8 @@ function readCorridors(): { files: Map<string, string>; index: string } {
 }
 
 /**
- * Serves the corridors at /corridors/*.json in dev and copies them into the build (precached by the
- * service worker, so Drive mode can map-match with zero network). The app validates each file with
+ * Serves the corridors at /corridors/*.json in dev and copies them into the build (network-first in the
+ * service worker, cached for offline Drive mode). The app validates each file with
  * loadCorridor from @kk/core/geo.
  */
 function corridorsPlugin(): Plugin {
@@ -77,8 +77,9 @@ export default defineConfig({
     tailwindcss(),
     corridorsPlugin(),
     VitePWA({
-      registerType: 'autoUpdate',
-      injectRegister: 'script-defer',
+      registerType: 'prompt',
+      // Registration is done by src/lib/pwaUpdate.ts (virtual:pwa-register) so the app can show an update toast.
+      injectRegister: false,
       includeAssets: ['favicon.svg', 'icons/apple-touch-icon.png', 'robots.txt'],
       manifest: {
         id: '/',
@@ -117,9 +118,10 @@ export default defineConfig({
       },
       workbox: {
         // App shell: every built asset, including the self-hosted fonts, so Drive mode works offline.
-        // Corridors too: map matching must work with zero network.
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2,webmanifest,txt}', 'corridors/*.json'],
-        globIgnores: ['**/config.json', '**/config.example.json', 'voice/**'],
+        // Corridors are not precached: they are network-first (below) so a new road shows up without
+        // waiting for a service-worker update, and are warmed into the cache after the first load.
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2,webmanifest,txt}'],
+        globIgnores: ['**/config.json', '**/config.example.json', 'voice/**', 'corridors/**'],
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [/^\/voice\//, /^\/corridors\//, /^\/config\.json$/],
         cleanupOutdatedCaches: true,
@@ -161,9 +163,11 @@ export default defineConfig({
           {
             urlPattern: ({ url, sameOrigin }) =>
               sameOrigin && url.pathname.startsWith('/corridors/'),
-            handler: 'StaleWhileRevalidate',
+            // Network first (fresh geometry), cached copy when offline in the car.
+            handler: 'NetworkFirst',
             options: {
               cacheName: 'kk-corridors',
+              networkTimeoutSeconds: 4,
               expiration: { maxEntries: 20 },
               cacheableResponse: { statuses: [200] },
             },

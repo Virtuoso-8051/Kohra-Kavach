@@ -1,0 +1,34 @@
+{
+  "v": 1,
+  "id": "zone-street",
+  "name": "Locality Road (Locality)",
+  "nameHi": "इलाका रोड (इलाका)",
+  "kind": "DIVIDED",
+  "bandLengthM": 2000,
+  "carriageways": [
+    {
+      "id": "sb",
+      "name": "Locality Road (Locality) southbound",
+      "towards": "towards Locality / Locality",
+      "lengthM": 1825.44,
+      "coords": [[85.127969,25.579471],[85.127336,25.577627],[85.123836,25.565636],[85.12326,25.563616]],
+      "cumM": [0,214.76,1593.51,1825.44]
+    },
+    {
+      "id": "nb",
+      "name": "Locality Road (Locality) northbound",
+      "towards": "towards City",
+      "lengthM": 1826.12,
+      "coords": [[85.123177,25.563637],[85.123576,25.565062],[85.127451,25.578288],[85.127883,25.579498]],
+      "cumM": [0,163.47,1684.69,1826.12]
+    }
+  ],
+  "exclusions": [],
+  "speedLimits": [],
+  "bbox": [85.123177,25.563616,85.127969,25.579498],
+  "source": {
+    "osmRelationIds": [5775997],
+    "builtMs": 1797590019169,
+    "attribution": "© OpenStreetMap contributors, ODbL"
+  }
+}
