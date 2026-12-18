@@ -1,22 +1,33 @@
 /**
- * /control: the Control Room. A tilted satellite (or light) map of the real road with deck.gl 3D
- * vehicles, pulsing hazards, the upstream warning wave, flow-speed strip and fog bands, plus a
- * panel with KPIs, the incident feed and the fog readout. Data: GET /v1/state plus live MQTT (guest).
+ * /control: the Control Room, an ops wall. A tilted satellite (or light) map of the real road with
+ * extruded 3D buildings, 3D vehicles you can click to chase, pulsing hazards, the upstream warning
+ * wave, flow-speed strip and fog bands, a ten-minute replay scrubber, and a panel with the Ghost
+ * Fleet launcher, KPIs, the incident feed and the fog readout. Data: GET /v1/state plus live MQTT.
  *
  * Wire-up: lazy route 'control' -> (await import('./features/control/ControlRoomPage')).default
  */
-import type { StyleSpecification } from 'maplibre-gl';
+import type { Corridor } from '@kk/core/protocol';
 import { Crosshair, Layers, Map as MapIcon, TriangleAlert } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Card } from '../../components/Card';
+import type { StyleSpecification } from 'maplibre-gl';
+import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { AmbientBackground } from '../../components/AmbientBackground';
+import { tiltHandlers } from '../../components/Button';
 import { cn } from '../../lib/cn';
 import { useDocumentTitle, useRuntimeConfig } from '../../lib/hooks';
 import { useCorridor, useCorridorIndex } from './corridorSource';
 import { isMockRequested, useControlFeed } from './feed';
-import type { FocusRequest } from './ControlMap';
-import { ConnectionChip, FogReadout, IncidentFeed, Kpis, Legend, Provenance } from './Panel';
-import { useControlStore, type FeedItem, type MapStyleKind } from './store';
-import type { Corridor } from '@kk/core/protocol';
+import {
+  ConnectionChip,
+  FogReadout,
+  GhostFleetCard,
+  IncidentFeed,
+  Kpis,
+  Legend,
+  Provenance,
+  SelectedVehicleCard,
+} from './Panel';
+import { useControlStore, type MapStyleKind } from './store';
+import { Timeline } from './Timeline';
 
 // maplibre-gl and deck.gl are heavy: load them only when the Control Room opens.
 const ControlMap = lazy(() => import('./ControlMap').then((m) => ({ default: m.ControlMap })));
@@ -28,38 +39,61 @@ const BLANK_STYLE: StyleSpecification = {
   layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#e6ebf0' } }],
 };
 
-function SegButton({
+function ToolButton({
   active,
   onClick,
   children,
   testId,
+  role,
+  pressed,
   disabled,
   title,
 }: {
   active: boolean;
   onClick(): void;
-  children: React.ReactNode;
+  children: ReactNode;
   testId: string;
+  role?: 'radio';
+  pressed?: boolean;
   disabled?: boolean;
   title?: string;
 }) {
   return (
     <button
       type="button"
-      role="radio"
-      aria-checked={active}
       data-testid={testId}
       disabled={disabled}
       title={title}
       onClick={onClick}
+      {...(role ? { role, 'aria-checked': active } : { 'aria-pressed': pressed ?? active })}
       className={cn(
-        'inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap px-4 text-[14px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-        active ? 'bg-ink-900 text-white' : 'bg-white text-ink-900 hover:bg-mist-100',
+        'btn3d inline-flex min-h-10 items-center gap-2 rounded-[10px] px-3.5 text-[14px] font-semibold disabled:cursor-not-allowed disabled:opacity-40',
+        active ? 'btn3d-primary' : 'btn3d-glass',
       )}
+      {...tiltHandlers}
     >
       {children}
     </button>
   );
+}
+
+/** Height of the site header (0 when absent), so the page fills exactly the rest of the screen. */
+function useHeaderHeight(): number {
+  const [h, setH] = useState(0);
+  useEffect(() => {
+    const measure = () =>
+      setH(
+        Math.round(document.querySelector('header.sticky')?.getBoundingClientRect().height ?? 0),
+      );
+    measure();
+    window.addEventListener('resize', measure);
+    const t = setTimeout(measure, 400);
+    return () => {
+      window.removeEventListener('resize', measure);
+      clearTimeout(t);
+    };
+  }, []);
+  return h;
 }
 
 export function ControlRoomPage() {
@@ -73,13 +107,14 @@ export function ControlRoomPage() {
   const cfg = useRuntimeConfig();
   const corridorId = useControlStore((s) => s.corridorId);
   const styleKind = useControlStore((s) => s.styleKind);
-  const follow = useControlStore((s) => s.follow);
+  const followMode = useControlStore((s) => s.followMode);
   const setCorridor = useControlStore((s) => s.setCorridor);
   const setStyleKind = useControlStore((s) => s.setStyleKind);
-  const setFollow = useControlStore((s) => s.setFollow);
+  const setFollowMode = useControlStore((s) => s.setFollowMode);
   const snapshot = useControlStore((s) => s.snapshot);
   const index = useCorridorIndex();
   const load = useCorridor(corridorId);
+  const headerH = useHeaderHeight();
 
   // Keep showing the last good corridor while another loads or fails.
   const [shown, setShown] = useState<Corridor | null>(null);
@@ -87,27 +122,13 @@ export function ControlRoomPage() {
     if (load.status === 'ready') setShown(load.corridor);
   }, [load.status, load.corridor]);
 
-  const [focus, setFocus] = useState<FocusRequest | null>(null);
-  const nonce = useRef(0);
   const [mapError, setMapError] = useState<string | null>(null);
-
-  const onFocus = useCallback(
-    (item: FeedItem) => {
-      if (item.corridor !== useControlStore.getState().corridorId) {
-        setCorridor(item.corridor);
-        return;
-      }
-      setFollow(false);
-      setFocus({ lat: item.lat, lon: item.lon, nonce: ++nonce.current });
-    },
-    [setCorridor, setFollow],
-  );
-  const onUserMoved = useCallback(() => setFollow(false), [setFollow]);
+  const onMapError = useCallback((m: string | null) => setMapError(m), []);
 
   const config = cfg.status === 'ready' ? cfg.config : null;
   const hasSatellite = Boolean(config?.satelliteStyleUrl);
   const effectiveKind: MapStyleKind =
-    styleKind === 'satellite' && !hasSatellite ? 'light' : styleKind;
+    styleKind === 'satellite' && !hasSatellite && !blank ? 'light' : styleKind;
   const styleUrl: string | StyleSpecification | null = blank
     ? BLANK_STYLE
     : config
@@ -121,21 +142,17 @@ export function ControlRoomPage() {
       id="main"
       data-testid="control-page"
       data-corridor={corridorId}
-      className="flex min-h-[calc(100dvh-4rem)] flex-col bg-mist-50 lg:h-[calc(100dvh-4rem)] lg:flex-row"
+      style={{ ['--hh' as string]: `${headerH}px` }}
+      className="flex min-h-[calc(100dvh-var(--hh))] flex-col gap-3 p-3 lg:h-[calc(100dvh-var(--hh))] lg:flex-row"
     >
+      <AmbientBackground lite />
       <section
         aria-label="Live map"
-        className="relative h-[64dvh] min-h-[420px] flex-1 overflow-hidden lg:h-auto"
+        className="relative h-[66dvh] min-h-[440px] flex-1 overflow-hidden rounded-[18px] border border-white/80 bg-white/40 shadow-[0_24px_50px_-24px_rgb(40_70_130/0.45)] lg:h-auto"
       >
         {shown && styleUrl ? (
           <Suspense fallback={<MapPlaceholder text="Loading map" />}>
-            <ControlMap
-              corridor={shown}
-              styleUrl={styleUrl}
-              focus={focus}
-              onUserMoved={onUserMoved}
-              onMapError={setMapError}
-            />
+            <ControlMap corridor={shown} styleUrl={styleUrl} onMapError={onMapError} />
           </Suspense>
         ) : load.status === 'error' ? (
           <MapPlaceholder text="Corridor geometry is unavailable">
@@ -144,7 +161,8 @@ export function ControlRoomPage() {
               type="button"
               onClick={load.retry}
               data-testid="corridor-retry"
-              className="mt-4 min-h-11 rounded-[2px] bg-ink-900 px-5 text-[15px] font-medium text-white"
+              className="btn3d btn3d-primary mt-4 min-h-11 rounded-[10px] px-5 text-[15px] font-semibold"
+              {...tiltHandlers}
             >
               Try again
             </button>
@@ -152,42 +170,36 @@ export function ControlRoomPage() {
         ) : cfg.status === 'missing' || cfg.status === 'invalid' || cfg.status === 'error' ? (
           <MapPlaceholder text="The backend is not configured yet">
             <p className="mt-2 max-w-md text-[14px] text-ink-600">
-              The map needs /config.json from a deployed backend. Open the page with
-              ?mock=1&amp;style=blank to see the scripted scenario without one.
+              The map needs /config.json from a deployed backend.
             </p>
           </MapPlaceholder>
         ) : (
           <MapPlaceholder text="Loading corridor" />
         )}
 
-        {/* Controls */}
-        <div
-          data-testid="control-toolbar"
-          className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-5.5rem)] flex-wrap items-start gap-2"
-        >
+        {/* Toolbar: one wrapping row, clear of the zoom control in the corner. */}
+        <div className="pointer-events-none absolute left-3 right-14 top-3 z-10 flex flex-wrap items-start gap-2">
           <div
             role="radiogroup"
             aria-label="Corridor"
-            className="pointer-events-auto flex max-w-full overflow-x-auto rounded-[2px] border border-ink-900 shadow-card [scrollbar-width:none]"
+            className="pointer-events-auto flex flex-wrap gap-2"
           >
             {index.map((c) => (
-              <SegButton
+              <ToolButton
                 key={c.id}
                 testId={`corridor-${c.id}`}
+                role="radio"
                 active={c.id === corridorId}
                 onClick={() => setCorridor(c.id)}
               >
                 {c.name.replace(/\s*\(.*\)$/, '')}
-              </SegButton>
+              </ToolButton>
             ))}
           </div>
-          <div
-            role="radiogroup"
-            aria-label="Map style"
-            className="pointer-events-auto flex shrink-0 overflow-hidden rounded-[2px] border border-ink-900 shadow-card"
-          >
-            <SegButton
+          <div role="radiogroup" aria-label="Map style" className="pointer-events-auto flex gap-2">
+            <ToolButton
               testId="style-satellite"
+              role="radio"
               active={effectiveKind === 'satellite'}
               disabled={!hasSatellite && !blank}
               {...(!hasSatellite ? { title: 'Satellite style is not configured' } : {})}
@@ -195,40 +207,42 @@ export function ControlRoomPage() {
             >
               <Layers className="size-4" aria-hidden />
               Satellite
-            </SegButton>
-            <SegButton
+            </ToolButton>
+            <ToolButton
               testId="style-light"
+              role="radio"
               active={effectiveKind === 'light'}
               onClick={() => setStyleKind('light')}
             >
               <MapIcon className="size-4" aria-hidden />
               Map
-            </SegButton>
+            </ToolButton>
           </div>
-          <button
-            type="button"
-            aria-pressed={follow}
-            data-testid="follow-toggle"
-            onClick={() => setFollow(!follow)}
-            className={cn(
-              'pointer-events-auto inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-[2px] border border-ink-900 px-4 text-[14px] font-medium shadow-card transition-colors',
-              follow ? 'bg-brand-500 text-white' : 'bg-white text-ink-900 hover:bg-mist-100',
-            )}
-          >
-            <Crosshair className="size-4" aria-hidden />
-            Follow activity
-          </button>
+          <div className="pointer-events-auto">
+            <ToolButton
+              testId="follow-toggle"
+              active={followMode === 'auto'}
+              pressed={followMode !== 'off'}
+              onClick={() => setFollowMode(followMode === 'off' ? 'auto' : 'off')}
+            >
+              <Crosshair className="size-4" aria-hidden />
+              {followMode === 'vehicle' ? 'Chasing vehicle' : 'Follow activity'}
+            </ToolButton>
+          </div>
         </div>
 
-        <div className="pointer-events-none absolute bottom-9 left-3 z-10 hidden sm:block">
-          <Legend />
+        <div className="pointer-events-none absolute inset-x-3 bottom-9 z-10 flex flex-col items-start gap-2">
+          <div className="hidden sm:block">
+            <Legend />
+          </div>
+          <Timeline />
         </div>
 
         {mapError && (
           <div
             role="alert"
             data-testid="map-error"
-            className="absolute inset-x-3 bottom-16 z-10 mx-auto flex max-w-xl items-start gap-3 rounded-[6px] border border-warning bg-white p-3 text-[14px] text-ink-900 shadow-lift"
+            className="border border-white/80 bg-white/90 shadow-[0_1px_0_rgb(255_255_255/0.95)_inset,0_14px_30px_-14px_rgb(40_70_130/0.45)] absolute inset-x-3 top-16 z-10 mx-auto flex max-w-xl items-start gap-3 rounded-[12px] p-3 text-[14px] text-ink-900"
           >
             <TriangleAlert className="mt-0.5 size-5 shrink-0 text-warning" aria-hidden />
             <span>{mapError} The overlays keep working; try the other map style or reload.</span>
@@ -238,13 +252,13 @@ export function ControlRoomPage() {
 
       <aside
         aria-label="Corridor status"
-        className="flex w-full shrink-0 flex-col gap-5 overflow-y-auto border-t border-mist-200 bg-mist-50 p-4 lg:w-[400px] lg:border-l lg:border-t-0 xl:w-[430px]"
+        className="flex w-full shrink-0 flex-col gap-4 overflow-y-auto rounded-[18px] p-1 lg:w-[400px] xl:w-[430px] [&>*]:shrink-0"
       >
-        <header>
+        <header className="px-1 pt-1">
           <p className="label-caps flex items-center gap-3 text-ink-600">
             <span aria-hidden className="size-1.5 bg-brand-500" />
             Control Room
-            <span lang="hi" className="font-hindi normal-case tracking-normal text-ink-400">
+            <span lang="hi" className="font-hindi normal-case tracking-normal text-ink-600">
               नियंत्रण कक्ष
             </span>
           </p>
@@ -261,22 +275,24 @@ export function ControlRoomPage() {
             </p>
           )}
         </header>
+        <GhostFleetCard apiBaseUrl={config?.apiBaseUrl ?? null} />
+        <SelectedVehicleCard />
         <Kpis />
-        <IncidentFeed corridor={shown} onFocus={onFocus} />
+        <IncidentFeed corridor={shown} />
         <FogReadout corridorId={corridorId} />
-        <Card className="p-4 text-[12px] leading-relaxed text-ink-600">
+        <p className="px-1 pb-2 text-[12px] leading-relaxed text-ink-600">
           Road geometry © OpenStreetMap contributors (ODbL). Vehicles marked SIMULATED come from the
-          Ghost Fleet or the scripted demo, not from real phones.
-        </Card>
+          Ghost Fleet, not from real phones. Click a vehicle to chase it.
+        </p>
       </aside>
     </main>
   );
 }
 
-function MapPlaceholder({ text, children }: { text: string; children?: React.ReactNode }) {
+function MapPlaceholder({ text, children }: { text: string; children?: ReactNode }) {
   return (
     <div
-      className="absolute inset-0 flex flex-col items-center justify-center bg-mist-100 p-6 text-center"
+      className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center"
       data-testid="map-placeholder"
     >
       <p className="text-[18px] font-medium text-ink-900">{text}</p>

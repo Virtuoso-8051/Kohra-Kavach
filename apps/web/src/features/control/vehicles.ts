@@ -70,6 +70,7 @@ export class VehicleBook {
           src: b.src,
           demo: b.demo,
           crashed: v.crashed,
+          vclass: v.vclass,
         },
         nowMs,
       );
@@ -94,6 +95,10 @@ export class VehicleBook {
 
   values(): IterableIterator<VehicleTrack> {
     return this.tracks.values();
+  }
+
+  get(sid: string): VehicleTrack | undefined {
+    return this.tracks.get(sid);
   }
 
   get size(): number {

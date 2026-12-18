@@ -14,21 +14,22 @@ import {
   TextLayer,
 } from '@deck.gl/layers';
 import {
-  CAR_HEIGHT_M,
   COLORS,
   flowColor,
   fogStyle,
   formatChainageKm,
   hazardColor,
   metersPerPixel,
-  poseAt,
+  partRing,
+  vehicleSpecs,
+  type PartSpec,
+  type RenderVehicle,
+  type VehicleKind,
   pulseAlpha,
   pulseRadiusM,
-  vehicleFootprint,
   vehicleScale,
   waveSegment,
   type Rgba,
-  type VehicleTrack,
   type Wave,
 } from './geometry';
 import type { MapStyleKind } from './store';
@@ -46,7 +47,9 @@ export interface LayerContext {
   flows: FlowState[];
   fog: FogState | undefined;
   waves: Wave[];
-  vehicles: VehicleTrack[];
+  vehicles: RenderVehicle[];
+  selectedSid: string | null;
+  selectedHazardId: string | null;
 }
 
 interface PathDatum {
@@ -65,6 +68,36 @@ const DIRECTION_COLORS: Rgba[] = [
   [20, 184, 166, 235],
   [236, 72, 153, 235],
 ];
+
+interface KmTick {
+  position: [number, number];
+  text: string;
+}
+const tickCache = new WeakMap<Corridor, KmTick[]>();
+/** A "km N" label every kilometre along the first carriageway: orientation on the real road. */
+export function kmTicks(corridor: Corridor): KmTick[] {
+  let t = tickCache.get(corridor);
+  if (!t) {
+    t = [];
+    const cw = corridor.carriageways[0];
+    if (cw) {
+      const step = cw.lengthM > 20_000 ? 5000 : 500;
+      for (let m = step; m < cw.lengthM; m += step) {
+        try {
+          const p = pointAtChainage(cw, m);
+          t.push({
+            position: [p.lon, p.lat],
+            text: `km ${(m / 1000).toFixed(m % 1000 === 0 ? 0 : 1)}`,
+          });
+        } catch {
+          /* skip */
+        }
+      }
+    }
+    tickCache.set(corridor, t);
+  }
+  return t;
+}
 
 export function roadData(corridor: Corridor): PathDatum[] {
   let d = roadCache.get(corridor);
@@ -117,7 +150,7 @@ export function labelData(corridor: Corridor): LabelDatum[] {
   return d;
 }
 
-function sliceOf(cw: Carriageway,fromM: number, toM: number): LonLatTuple[] | null {
+function sliceOf(cw: Carriageway, fromM: number, toM: number): LonLatTuple[] | null {
   if (!(toM > fromM)) return null;
   try {
     return slicePolyline(cw, fromM, toM).coords;
@@ -170,19 +203,60 @@ const STATUS_LABEL: Record<HazardState['status'], string> = {
   CLEARED: 'CLEARED',
 };
 
-export function vehicleColor(t: VehicleTrack, light = false): Rgba {
+export function vehicleColor(t: RenderVehicle, light = false): Rgba {
   if (t.crashed) return [190, 30, 40, 255];
   if (t.speedMps < 1) return [229, 72, 77, 255];
   if (t.speedMps < 8) return [240, 140, 0, 255];
   if (t.src === 'phone') return [14, 118, 255, 255];
   if (t.src === 'telematics') return [124, 92, 255, 255];
+  if (t.vclass === 'TRUCK') return light ? [70, 84, 108, 255] : [226, 232, 240, 255];
+  if (t.vclass === 'BUS') return [20, 184, 166, 255];
   return light ? [58, 70, 90, 255] : [236, 241, 248, 255];
 }
 
-interface VehicleDatum {
-  polygon: [number, number][];
-  color: Rgba;
+/** Close enough to show wheels and lamps. */
+const DETAIL_ZOOM = 15.3;
+
+interface VehiclePart {
+  sid: string;
+  ring: [number, number, number][];
   height: number;
+  color: Rgba;
+}
+
+const specCache = new Map<string, PartSpec[]>();
+function specsFor(kind: VehicleKind, detail: boolean): PartSpec[] {
+  const key = `${kind}:${detail}`;
+  let v = specCache.get(key);
+  if (!v) {
+    v = vehicleSpecs(kind, detail);
+    specCache.set(key, v);
+  }
+  return v;
+}
+
+function partColor(name: PartSpec['name'], base: Rgba): Rgba {
+  switch (name) {
+    case 'cabin':
+      return [38, 52, 76, 255];
+    case 'cargo':
+      return [232, 236, 242, 255];
+    case 'roof':
+      return [
+        Math.min(255, base[0] + 30),
+        Math.min(255, base[1] + 30),
+        Math.min(255, base[2] + 30),
+        255,
+      ];
+    case 'wheel':
+      return [18, 20, 24, 255];
+    case 'head':
+      return [255, 246, 196, 255];
+    case 'tail':
+      return [235, 40, 52, 255];
+    default:
+      return base;
+  }
 }
 
 export function buildLayers(ctx: LayerContext): Layer[] {
@@ -197,7 +271,7 @@ export function buildLayers(ctx: LayerContext): Layer[] {
   if (ctx.fog) {
     const mist = fogData(corridor, ctx.fog, light);
     for (const [id, widthK, alphaK] of [
-      ['fog-outer', 1.7, 0.45],
+      ['fog-outer', 1.5, 0.4],
       ['fog-inner', 1, 0.8],
     ] as const) {
       layers.push(
@@ -268,6 +342,28 @@ export function buildLayers(ctx: LayerContext): Layer[] {
       characterSet: 'auto',
     }),
   );
+
+  if (zoom >= 12.8) {
+    layers.push(
+      new TextLayer<KmTick>({
+        id: 'km-ticks',
+        data: kmTicks(corridor),
+        getPosition: (d) => d.position,
+        getText: (d) => d.text,
+        getSize: 11,
+        sizeUnits: 'pixels',
+        getColor: light ? [11, 15, 20, 230] : [255, 255, 255, 240],
+        outlineWidth: 3,
+        outlineColor: light ? [255, 255, 255, 230] : [10, 20, 40, 220],
+        fontSettings: { sdf: true },
+        fontFamily: 'Archivo Variable, Archivo, system-ui, sans-serif',
+        fontWeight: 600,
+        characterSet: 'auto',
+        billboard: true,
+        getPixelOffset: [0, 0],
+      }),
+    );
+  }
 
   const flowSegs = ctx.flows.flatMap((f) => flowData(corridor, f));
   if (flowSegs.length > 0) {
@@ -345,47 +441,58 @@ export function buildLayers(ctx: LayerContext): Layer[] {
     }
   }
 
-  // Vehicles: extruded car footprints, enlarged so they read from far out.
+  // Vehicles: composite 3D shapes (chassis, cabin, cargo box, lamps, wheels), enlarged so they read
+  // from far out, true size at street level.
   if (ctx.vehicles.length > 0) {
     const scale = vehicleScale(zoom, latDeg);
-    const data: VehicleDatum[] = ctx.vehicles.map((t) => {
-      const p = poseAt(t, nowMs);
-      return {
-        polygon: vehicleFootprint(p.lat, p.lon, p.headingDeg, scale),
-        color: vehicleColor(t, light),
-        height: CAR_HEIGHT_M * scale * 0.6,
-      };
-    });
+    const detail = zoom >= DETAIL_ZOOM;
+    const parts: VehiclePart[] = [];
+    for (const v of ctx.vehicles) {
+      const base = vehicleColor(v, light);
+      for (const spec of specsFor(v.vclass, detail)) {
+        parts.push({
+          sid: v.sid,
+          ring: partRing(v.lat, v.lon, v.headingDeg, spec, scale).map(
+            ([x, y]) => [x, y, spec.z0 * scale] as [number, number, number],
+          ),
+          height: (spec.z1 - spec.z0) * scale,
+          color: partColor(spec.name, base),
+        });
+      }
+    }
     layers.push(
-      new SolidPolygonLayer<VehicleDatum>({
+      new SolidPolygonLayer<VehiclePart>({
         id: 'vehicles',
-        data,
-        getPolygon: (d) => d.polygon,
+        data: parts,
+        getPolygon: (d) => d.ring,
         getFillColor: (d) => d.color,
         getElevation: (d) => d.height,
         extruded: true,
-        material: { ambient: 0.65, diffuse: 0.7, shininess: 40, specularColor: [70, 76, 84] },
-        updateTriggers: { getPolygon: [nowMs], getFillColor: [nowMs], getElevation: [scale] },
+        pickable: true,
+        material: { ambient: 0.55, diffuse: 0.75, shininess: 60, specularColor: [90, 96, 110] },
+        updateTriggers: {
+          getPolygon: [nowMs],
+          getFillColor: [nowMs],
+          getElevation: [scale, detail],
+        },
       }),
     );
-    const marked = ctx.vehicles.filter((t) => t.src === 'phone');
+    const marked = ctx.vehicles.filter((t) => t.src === 'phone' || t.sid === ctx.selectedSid);
     if (marked.length > 0) {
       layers.push(
-        new ScatterplotLayer<VehicleTrack>({
+        new ScatterplotLayer<RenderVehicle>({
           id: 'vehicle-ring',
           data: marked,
-          getPosition: (t) => {
-            const p = poseAt(t, nowMs);
-            return [p.lon, p.lat];
-          },
+          getPosition: (t) => [t.lon, t.lat],
           radiusUnits: 'pixels',
-          getRadius: 13,
+          getRadius: (t) => (t.sid === ctx.selectedSid ? 22 + 4 * Math.sin(nowMs / 220) : 13),
           stroked: true,
           filled: false,
           lineWidthUnits: 'pixels',
-          getLineWidth: 2.5,
-          getLineColor: [255, 255, 255, 230],
-          updateTriggers: { getPosition: [nowMs] },
+          getLineWidth: (t) => (t.sid === ctx.selectedSid ? 3.5 : 2.5),
+          getLineColor: (t) =>
+            t.sid === ctx.selectedSid ? [14, 118, 255, 255] : [255, 255, 255, 230],
+          updateTriggers: { getPosition: [nowMs], getRadius: [nowMs, ctx.selectedSid] },
         }),
       );
     }
@@ -393,14 +500,16 @@ export function buildLayers(ctx: LayerContext): Layer[] {
 
   // Hazards: pulsing ring, solid core, a beam of light, and a label.
   if (ctx.hazards.length > 0) {
-    const beamRadius = Math.max(4, mpp * 3);
+    const beamRadius = Math.max(1.2, mpp * 1.1);
     const beamHeight = Math.max(120, mpp * 90);
     layers.push(
       new ScatterplotLayer<HazardState>({
         id: 'hazard-pulse',
         data: ctx.hazards,
         getPosition: (h) => [h.lon, h.lat],
-        getRadius: ctx.reducedMotion ? 40 : pulseRadiusM(nowMs, 22),
+        getRadius: (h) =>
+          (ctx.reducedMotion ? 40 : pulseRadiusM(nowMs, 22)) *
+          (h.hazardId === ctx.selectedHazardId ? 1.8 : 1),
         radiusUnits: 'meters',
         radiusMinPixels: 10,
         stroked: true,
@@ -408,11 +517,12 @@ export function buildLayers(ctx: LayerContext): Layer[] {
         lineWidthUnits: 'pixels',
         getLineWidth: 3,
         getLineColor: (h) => hazardColor(h.status, ctx.reducedMotion ? 200 : pulseAlpha(nowMs)),
-        updateTriggers: { getRadius: [nowMs], getLineColor: [nowMs] },
+        updateTriggers: { getRadius: [nowMs, ctx.selectedHazardId], getLineColor: [nowMs] },
       }),
       new ScatterplotLayer<HazardState>({
         id: 'hazard-core',
         data: ctx.hazards,
+        pickable: true,
         getPosition: (h) => [h.lon, h.lat],
         getRadius: 14,
         radiusUnits: 'meters',
@@ -431,7 +541,7 @@ export function buildLayers(ctx: LayerContext): Layer[] {
         radius: beamRadius,
         extruded: true,
         getElevation: beamHeight,
-        getFillColor: (h) => hazardColor(h.status, 150),
+        getFillColor: (h) => hazardColor(h.status, 120),
         material: false,
         updateTriggers: { getFillColor: [nowMs] },
       }),

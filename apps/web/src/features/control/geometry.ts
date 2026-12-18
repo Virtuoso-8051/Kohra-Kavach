@@ -12,6 +12,8 @@ export type Rgba = [number, number, number, number];
 // Vehicle interpolation (1 Hz samples drawn at display frame rate)
 // ---------------------------------------------------------------------------------------------
 
+export type VehicleKind = 'CAR' | 'TRUCK' | 'BUS' | 'TWO_WHEELER';
+
 export interface Pose {
   lat: number;
   lon: number;
@@ -34,6 +36,7 @@ export interface VehicleTrack {
   src: 'phone' | 'ghost' | 'telematics' | 'ops';
   demo: boolean;
   crashed: boolean;
+  vclass: VehicleKind;
 }
 
 export interface VehicleSample {
@@ -51,6 +54,7 @@ export interface VehicleSample {
   src: VehicleTrack['src'];
   demo: boolean;
   crashed?: boolean | undefined;
+  vclass?: VehicleKind | undefined;
 }
 
 export const MIN_INTERVAL_MS = 400;
@@ -129,6 +133,7 @@ export function ingestSample(
       src: s.src,
       demo: s.demo,
       crashed: s.crashed ?? false,
+      vclass: s.vclass ?? 'CAR',
     };
   }
   const shown = poseAt(prev, nowMs);
@@ -146,6 +151,7 @@ export function ingestSample(
     src: s.src,
     demo: s.demo,
     crashed: s.crashed ?? prev.crashed,
+    vclass: s.vclass ?? prev.vclass,
   };
 }
 
@@ -371,13 +377,13 @@ export function fogStyle(category: FogCategory): FogStyle | null {
     case 'CLEAR':
       return null;
     case 'SHALLOW':
-      return { widthM: 110, alpha: 38, label: 'Shallow' };
+      return { widthM: 70, alpha: 26, label: 'Shallow' };
     case 'MODERATE':
-      return { widthM: 160, alpha: 62, label: 'Moderate' };
+      return { widthM: 100, alpha: 42, label: 'Moderate' };
     case 'DENSE':
-      return { widthM: 220, alpha: 92, label: 'Dense' };
+      return { widthM: 140, alpha: 64, label: 'Dense' };
     case 'VERY_DENSE':
-      return { widthM: 290, alpha: 125, label: 'Very dense' };
+      return { widthM: 190, alpha: 90, label: 'Very dense' };
   }
 }
 
@@ -469,4 +475,191 @@ export function formatAgo(nowMs: number, thenMs: number): string {
   const m = Math.floor(s / 60);
   if (m < 60) return `${m} min ago`;
   return `${Math.floor(m / 60)} h ago`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Render-ready vehicles, composite 3D shapes
+// ---------------------------------------------------------------------------------------------
+
+/** A vehicle at one instant, from live tracks or from the replay buffer. */
+export interface RenderVehicle {
+  sid: string;
+  lat: number;
+  lon: number;
+  headingDeg: number;
+  speedMps: number;
+  src: VehicleTrack['src'];
+  vclass: VehicleKind;
+  crashed: boolean;
+  demo: boolean;
+}
+
+export function renderVehicleOf(t: VehicleTrack, nowMs: number): RenderVehicle {
+  const p = poseAt(t, nowMs);
+  return {
+    sid: t.sid,
+    lat: p.lat,
+    lon: p.lon,
+    headingDeg: p.headingDeg,
+    speedMps: t.speedMps,
+    src: t.src,
+    vclass: t.vclass,
+    crashed: t.crashed,
+    demo: t.demo,
+  };
+}
+
+/** One box of a vehicle, in vehicle space (metres: along = forward, across = right, z up). */
+export interface PartSpec {
+  name: 'body' | 'cabin' | 'cargo' | 'wheel' | 'head' | 'tail' | 'roof';
+  a0: number;
+  a1: number;
+  c0: number;
+  c1: number;
+  z0: number;
+  z1: number;
+}
+
+export const VEHICLE_SIZE: Record<VehicleKind, { length: number; width: number }> = {
+  CAR: { length: 4.6, width: 1.9 },
+  TRUCK: { length: 10.5, width: 2.5 },
+  BUS: { length: 11.5, width: 2.6 },
+  TWO_WHEELER: { length: 2.0, width: 0.8 },
+};
+
+/**
+ * A vehicle as a handful of boxes: chassis, cabin, lights and wheels (cars), a cab plus a tall
+ * cargo box (trucks), a long glazed body (buses). `detail` adds wheels and lamps (close zoom only).
+ */
+export function vehicleSpecs(kind: VehicleKind, detail: boolean): PartSpec[] {
+  const { length: L, width: W } = VEHICLE_SIZE[kind];
+  const h = L / 2;
+  const w = W / 2;
+  const lamps = (z0: number, z1: number): PartSpec[] =>
+    detail
+      ? [
+          { name: 'head', a0: h - 0.15, a1: h, c0: -w + 0.1, c1: -w + 0.45, z0, z1 },
+          { name: 'head', a0: h - 0.15, a1: h, c0: w - 0.45, c1: w - 0.1, z0, z1 },
+          { name: 'tail', a0: -h, a1: -h + 0.12, c0: -w + 0.1, c1: -w + 0.45, z0, z1 },
+          { name: 'tail', a0: -h, a1: -h + 0.12, c0: w - 0.45, c1: w - 0.1, z0, z1 },
+        ]
+      : [];
+  const wheels = (aPos: number[], rad: number): PartSpec[] =>
+    detail
+      ? aPos.flatMap((a) => [
+          {
+            name: 'wheel' as const,
+            a0: a - rad,
+            a1: a + rad,
+            c0: -w - 0.02,
+            c1: -w + 0.28,
+            z0: 0,
+            z1: rad * 2,
+          },
+          {
+            name: 'wheel' as const,
+            a0: a - rad,
+            a1: a + rad,
+            c0: w - 0.28,
+            c1: w + 0.02,
+            z0: 0,
+            z1: rad * 2,
+          },
+        ])
+      : [];
+  switch (kind) {
+    case 'CAR':
+      return [
+        { name: 'body', a0: -h, a1: h, c0: -w, c1: w, z0: 0.3, z1: 0.95 },
+        {
+          name: 'cabin',
+          a0: -h * 0.55,
+          a1: h * 0.3,
+          c0: -w * 0.86,
+          c1: w * 0.86,
+          z0: 0.95,
+          z1: 1.5,
+        },
+        ...lamps(0.55, 0.8),
+        ...wheels([-h * 0.62, h * 0.62], 0.32),
+      ];
+    case 'TRUCK':
+      return [
+        { name: 'body', a0: -h, a1: h, c0: -w * 0.9, c1: w * 0.9, z0: 0.5, z1: 1.0 },
+        { name: 'cabin', a0: h - 2.3, a1: h, c0: -w, c1: w, z0: 1.0, z1: 2.9 },
+        { name: 'cargo', a0: -h, a1: h - 2.5, c0: -w, c1: w, z0: 1.0, z1: 3.6 },
+        ...lamps(0.7, 1.0),
+        ...wheels([-h * 0.7, -h * 0.4, h * 0.65], 0.5),
+      ];
+    case 'BUS':
+      return [
+        { name: 'body', a0: -h, a1: h, c0: -w, c1: w, z0: 0.45, z1: 1.6 },
+        { name: 'cabin', a0: -h + 0.3, a1: h - 0.3, c0: -w * 0.94, c1: w * 0.94, z0: 1.6, z1: 3.0 },
+        { name: 'roof', a0: -h + 0.3, a1: h - 0.3, c0: -w * 0.9, c1: w * 0.9, z0: 3.0, z1: 3.15 },
+        ...lamps(0.7, 1.0),
+        ...wheels([-h * 0.6, h * 0.62], 0.5),
+      ];
+    case 'TWO_WHEELER':
+      return [
+        { name: 'body', a0: -h, a1: h, c0: -w * 0.5, c1: w * 0.5, z0: 0.35, z1: 0.9 },
+        { name: 'cabin', a0: -h * 0.4, a1: h * 0.1, c0: -w * 0.6, c1: w * 0.6, z0: 0.9, z1: 1.7 },
+        ...(detail
+          ? [{ name: 'head' as const, a0: h - 0.1, a1: h, c0: -0.15, c1: 0.15, z0: 0.7, z1: 0.9 }]
+          : []),
+      ];
+  }
+}
+
+/** Closed rectangle ring [lon, lat][] of a part, at `scale` (far-zoom enlargement) around the vehicle. */
+export function partRing(
+  lat: number,
+  lon: number,
+  headingDeg: number,
+  p: Pick<PartSpec, 'a0' | 'a1' | 'c0' | 'c1'>,
+  scale: number,
+): [number, number][] {
+  const h = (headingDeg * Math.PI) / 180;
+  const fx = Math.sin(h);
+  const fy = Math.cos(h);
+  const rx = Math.cos(h);
+  const ry = -Math.sin(h);
+  const cosLat = Math.max(0.01, Math.cos((lat * Math.PI) / 180));
+  const corner = (a: number, c: number): [number, number] => {
+    const x = (a * fx + c * rx) * scale;
+    const y = (a * fy + c * ry) * scale;
+    return [lon + x / (M_PER_DEG_LAT * cosLat), lat + y / M_PER_DEG_LAT];
+  };
+  return [corner(p.a0, p.c0), corner(p.a0, p.c1), corner(p.a1, p.c1), corner(p.a1, p.c0)];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Camera smoothing
+// ---------------------------------------------------------------------------------------------
+
+/** Frame-rate independent smoothing factor: reaches ~63% of the way in `tauS` seconds. */
+export function smoothingK(dtS: number, tauS: number): number {
+  return 1 - Math.exp(-Math.max(0, dtS) / Math.max(1e-3, tauS));
+}
+
+export interface QueueView {
+  center: [number, number];
+  bearing: number;
+  zoom: number;
+  pitch: number;
+}
+
+/**
+ * Camera for inspecting a queue: centred on the middle of tail..head, looking along the direction
+ * of travel from upstream (towards the queue, as an approaching driver would see it), zoomed to fit.
+ */
+export function queueView(
+  pointAt: (m: number) => { lat: number; lon: number; bearingDeg: number },
+  tailM: number,
+  headM: number,
+): QueueView {
+  const lengthM = Math.max(60, headM - tailM);
+  const mid = pointAt((tailM + headM) / 2);
+  const back = pointAt(Math.max(0, tailM - 120));
+  const zoom = clamp(17.6 - Math.log2(lengthM / 90), 14.6, 17.6);
+  return { center: [mid.lon, mid.lat], bearing: back.bearingDeg, zoom, pitch: 62 };
 }
