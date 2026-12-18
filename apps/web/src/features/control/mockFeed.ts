@@ -19,6 +19,12 @@ import { bandOf } from '@kk/core/protocol';
 import { loadControlCorridor } from './corridorSource';
 import { ingestMessage, useControlStore } from './store';
 
+/** Deterministic mix of vehicle classes from the id: mostly cars, some trucks and buses. */
+function kindOf(sid: string): 'CAR' | 'TRUCK' | 'BUS' {
+  const n = Number(sid.slice(-2));
+  return n % 5 === 3 ? 'TRUCK' : n % 7 === 5 ? 'BUS' : 'CAR';
+}
+
 const FREE_MPS = 22;
 const CAR_GAP_M = 8;
 const STEP_S = 0.25;
@@ -137,6 +143,7 @@ function startTicking(corridor: Corridor): ReturnType<typeof setInterval> {
         speedMps: c.v,
         accelMps2: 0,
         equipped: true,
+        vclass: kindOf(c.sid),
       };
     }),
   });

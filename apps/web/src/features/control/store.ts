@@ -14,11 +14,35 @@ import type {
 } from '@kk/core/protocol';
 import { create } from 'zustand';
 import { makeWave, percentile, shouldLaunchWave, type Wave } from './geometry';
+import { history } from './history';
 import { vehicleBook } from './vehicles';
 
 export type MapStyleKind = 'satellite' | 'light';
 
 export const DEFAULT_CORRIDOR_ID = 'test-highway-b';
+
+/** auto: drift to wherever the action is. vehicle: navigation-style chase of one vehicle. off: free camera. */
+export type FollowMode = 'auto' | 'vehicle' | 'off';
+
+export interface RunState {
+  state: 'idle' | 'starting' | 'running' | 'done' | 'failed';
+  runId?: string;
+  progress?: number;
+  startedMs?: number;
+  message?: string;
+  needsKey?: boolean;
+}
+
+/** One-shot camera instruction (consumed by the map). */
+export type CameraRequest =
+  | { kind: 'queue'; corridor: string; cw: string; tailM: number; headM: number; nonce: number }
+  | { kind: 'point'; lat: number; lon: number; nonce: number };
+
+export type CameraRequestInput =
+  | Omit<Extract<CameraRequest, { kind: 'queue' }>, 'nonce'>
+  | Omit<Extract<CameraRequest, { kind: 'point' }>, 'nonce'>;
+
+export const REPLAY_SPEEDS = [1, 4, 8] as const;
 const MAX_LATENCY_SAMPLES = 300;
 const MAX_WAVES = 12;
 /** Ignore latency samples outside this range (clock skew between phone and browser). */
@@ -38,7 +62,15 @@ export interface SnapshotStatus {
 export interface ControlState {
   corridorId: string;
   styleKind: MapStyleKind;
-  follow: boolean;
+  followMode: FollowMode;
+  selectedSid: string | null;
+  selectedHazardId: string | null;
+  /** null = live; otherwise seconds behind live. */
+  replayOffsetS: number | null;
+  replayPlaying: boolean;
+  replaySpeed: number;
+  run: RunState;
+  cameraRequest: CameraRequest | null;
   bands: Record<string, HazardBand>;
   flows: Record<string, FlowState>;
   fog: Record<string, FogState>;
@@ -53,7 +85,14 @@ export interface ControlState {
 
   setCorridor(id: string): void;
   setStyleKind(kind: MapStyleKind): void;
-  setFollow(on: boolean): void;
+  setFollowMode(mode: FollowMode): void;
+  selectVehicle(sid: string | null): void;
+  selectHazard(id: string | null): void;
+  setReplay(offsetS: number | null): void;
+  setReplayPlaying(on: boolean): void;
+  setReplaySpeed(x: number): void;
+  setRun(run: RunState): void;
+  requestCamera(req: CameraRequestInput): void;
   applyBand(band: HazardBand, live: boolean, nowMs: number): void;
   applyFlow(flow: FlowState): void;
   applyFog(fog: FogState): void;
@@ -79,13 +118,50 @@ const EMPTY = {
 export const useControlStore = create<ControlState>((set, get) => ({
   corridorId: DEFAULT_CORRIDOR_ID,
   styleKind: 'satellite',
-  follow: true,
+  followMode: 'auto',
+  selectedSid: null,
+  selectedHazardId: null,
+  replayOffsetS: null,
+  replayPlaying: false,
+  replaySpeed: 1,
+  run: { state: 'idle' },
+  cameraRequest: null,
   ...EMPTY,
   snapshot: { state: 'idle' },
 
-  setCorridor: (corridorId) => set({ corridorId }),
+  setCorridor: (corridorId) =>
+    set((s) =>
+      s.corridorId === corridorId
+        ? s
+        : {
+            corridorId,
+            selectedSid: null,
+            selectedHazardId: null,
+            followMode: s.followMode === 'vehicle' ? 'auto' : s.followMode,
+          },
+    ),
   setStyleKind: (styleKind) => set({ styleKind }),
-  setFollow: (follow) => set({ follow }),
+  setFollowMode: (followMode) =>
+    set((s) => ({ followMode, selectedSid: followMode === 'vehicle' ? s.selectedSid : null })),
+  selectVehicle: (sid) =>
+    set(
+      sid ? { selectedSid: sid, followMode: 'vehicle' } : { selectedSid: null, followMode: 'off' },
+    ),
+  selectHazard: (selectedHazardId) => set({ selectedHazardId }),
+  setReplay: (offsetS) =>
+    set(
+      offsetS === null
+        ? { replayOffsetS: null, replayPlaying: false }
+        : { replayOffsetS: Math.max(0, offsetS) },
+    ),
+  setReplayPlaying: (replayPlaying) => set({ replayPlaying }),
+  setReplaySpeed: (replaySpeed) => set({ replaySpeed }),
+  setRun: (run) => set({ run }),
+  requestCamera: (req) =>
+    set((s) => ({
+      cameraRequest: { ...req, nonce: (s.cameraRequest?.nonce ?? 0) + 1 } as CameraRequest,
+      followMode: 'off',
+    })),
 
   applyBand(band, live, nowMs) {
     const s = get();
@@ -172,7 +248,16 @@ export const useControlStore = create<ControlState>((set, get) => ({
   },
   reset() {
     vehicleBook.clear();
-    set({ ...EMPTY, snapshot: { state: 'idle' } });
+    history.clear();
+    set({
+      ...EMPTY,
+      snapshot: { state: 'idle' },
+      selectedSid: null,
+      selectedHazardId: null,
+      replayOffsetS: null,
+      replayPlaying: false,
+      cameraRequest: null,
+    });
   },
 }));
 
@@ -256,6 +341,8 @@ export interface FeedItem {
   corridor: string;
   cw: string;
   chainageM: number;
+  /** Head of the queue (tail + extent), for the camera. */
+  headM: number;
   lat: number;
   lon: number;
   vehicles: number;
@@ -281,6 +368,7 @@ export function buildFeed(
       corridor: i.corridor,
       cw: i.cw,
       chainageM: i.chainageM,
+      headM: history[i.hazardId]?.headChainageM ?? i.chainageM + Math.max(60, i.vehicles * 8),
       lat: i.lat,
       lon: i.lon,
       vehicles: i.vehicles,
@@ -298,6 +386,7 @@ export function buildFeed(
       corridor: h.corridor,
       cw: h.cw,
       chainageM: h.tailChainageM,
+      headM: h.headChainageM,
       lat: h.lat,
       lon: h.lon,
       vehicles: h.vehicles,
