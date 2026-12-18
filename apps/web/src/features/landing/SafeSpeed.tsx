@@ -6,7 +6,7 @@ import {
   safeSpeedMps,
   stoppingDistanceM,
 } from '@kk/core/alert';
-import { useMemo, useState } from 'react';
+import { lazy, useMemo, useState } from 'react';
 import { Badge } from '../../components/Badge';
 import { LinkArrow } from '../../components/Button';
 import { Reveal } from '../../components/Reveal';
@@ -15,13 +15,17 @@ import { Slider } from '../../components/Slider';
 import { cn } from '../../lib/cn';
 import { FOG_LABEL_EN, fogCategoryOf } from '../../lib/fog';
 import { formatInt } from '../../lib/format';
+import { usePrefersReducedMotion } from '../../lib/hooks';
+import { SceneFallback } from './SceneFallback';
+import { SceneSlot } from './SceneBoundary';
+import { useLite } from './scene/useLite';
+
+const SafeSpeedStage = lazy(() => import('./scene/SafeSpeedScene'));
 
 /** The fog-time speed cap drawn as a reference line (the brief's 75 km/h line). */
 export const FOG_LIMIT_KMH = 75;
 const MIN_VIS = 10;
 const MAX_VIS = 300;
-/** Scale of the stopping-distance bars (m): stopping from 120 km/h takes about 190 m. */
-const SCALE_M = 300;
 
 interface Reading {
   safeKmh: number;
@@ -54,18 +58,28 @@ export function readSafeSpeed(visibilityM: number): Reading {
 export function SafeSpeed() {
   const [vis, setVis] = useState(60);
   const p = useMemo(() => alertParams(), []);
+  const lite = useLite();
+  const reduce = usePrefersReducedMotion();
   const r = readSafeSpeed(vis);
   const cat = fogCategoryOf(vis);
   const overLimit = r.limitTotalM > vis;
-  const pct = (m: number) => `${Math.min(100, (m / SCALE_M) * 100)}%`;
-  const safeTotal = vis; // by definition the safe speed stops exactly within what you can see
+  const input = useMemo(
+    () => ({
+      visibilityM: vis,
+      reactionS: p.reactionTimeS,
+      decelMps2: p.decelSafeSpeedMps2,
+      safeKmh: r.safeKmh,
+      limitKmh: FOG_LIMIT_KMH,
+    }),
+    [vis, p.reactionTimeS, p.decelSafeSpeedMps2, r.safeKmh],
+  );
 
   return (
     <Section
       id="safe-speed"
       index={3}
       label="Safe speed in fog"
-      tone="haze"
+      tint="teal"
       labelledBy="safe-title"
     >
       <Reveal>
@@ -74,9 +88,9 @@ export function SafeSpeed() {
           <span className="text-ink-400">stop within what you see.</span>
         </SectionTitle>
       </Reveal>
-      <div className="mt-14 grid gap-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-16">
-        <Reveal>
-          <div className="rounded-[6px] border border-mist-200 bg-white p-6 shadow-[var(--shadow-card)] sm:p-8">
+      <div className="mt-12 grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <Reveal className="h-full">
+          <div className="glass flex h-full flex-col rounded-[22px] p-6 sm:p-8">
             <Slider
               label="Visibility"
               unit="m"
@@ -87,15 +101,16 @@ export function SafeSpeed() {
               onChange={setVis}
               valueText={`${vis} metres, ${FOG_LABEL_EN[cat]}`}
               testId="visibility-slider"
+              fillColor="var(--color-teal-500)"
             />
             <p className="label-caps mt-1 text-ink-400" data-testid="fog-category">
               {FOG_LABEL_EN[cat]} (IMD category)
             </p>
-            <div className="mt-8 border-t border-mist-200 pt-6">
+            <div className="mt-6 border-t border-ink-400/20 pt-6">
               <p className="label-caps text-ink-600">Safe speed</p>
               <p className="mt-2 flex items-baseline gap-3">
                 <span
-                  className="display-tight tabular text-[clamp(4.5rem,11vw,8rem)] text-ink-900"
+                  className="display-tight tabular text-[clamp(4.5rem,10vw,7.5rem)] text-ink-900"
                   data-testid="safe-speed-value"
                   aria-live="polite"
                 >
@@ -104,53 +119,16 @@ export function SafeSpeed() {
                 <span className="text-[22px] text-ink-600">km/h</span>
               </p>
               <p className="mt-2 text-[15px] text-ink-600">
-                Needs{' '}
-                <span className="tabular font-medium text-ink-900">{formatInt(safeTotal)} m</span>{' '}
+                Needs <span className="tabular font-medium text-ink-900">{formatInt(vis)} m</span>{' '}
                 to stop: all of what you can see.
               </p>
             </div>
-          </div>
-        </Reveal>
-        <Reveal delay={0.08}>
-          <div className="rounded-[6px] border border-mist-200 bg-white p-6 shadow-[var(--shadow-card)] sm:p-8">
-            <p className="label-caps text-ink-600">Stopping distance, drawn to scale</p>
-            <div className="relative mt-10" aria-hidden>
-              <Bar
-                label={`At the safe speed (${formatInt(r.safeKmh)} km/h)`}
-                segments={[
-                  { w: pct(kmhToMps(r.safeKmh) * p.reactionTimeS), cls: 'bg-safe/60' },
-                  { w: pct(vis - kmhToMps(r.safeKmh) * p.reactionTimeS), cls: 'bg-safe' },
-                ]}
-              />
-              <div className="h-4" />
-              <Bar
-                label={`At ${FOG_LIMIT_KMH} km/h`}
-                segments={[
-                  { w: pct(r.limitReactionM), cls: overLimit ? 'bg-critical/60' : 'bg-ink-400/60' },
-                  { w: pct(r.limitBrakeM), cls: overLimit ? 'bg-critical' : 'bg-ink-600' },
-                ]}
-              />
-              {/* Visibility marker */}
-              <div
-                className="pointer-events-none absolute inset-y-0 w-0"
-                style={{ left: `${(vis / SCALE_M) * 100}%` }}
-              >
-                <div className="absolute -top-3 bottom-0 w-px bg-ink-900" />
-                <span className="label-caps absolute -top-8 -translate-x-1/2 whitespace-nowrap rounded-[2px] bg-ink-900 px-1.5 py-1 text-white">
-                  You see {vis} m
-                </span>
-              </div>
-            </div>
-            <div className="mt-6 flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-ink-600">
-              <Legend cls="bg-ink-400/60" text="reaction distance (lighter)" />
-              <Legend cls="bg-ink-600" text="braking distance (darker)" />
-            </div>
             <p
               className={cn(
-                'mt-6 rounded-[4px] border p-4 text-[16px] leading-snug',
+                'mt-6 rounded-[12px] border p-4 text-[16px] leading-snug',
                 overLimit
-                  ? 'border-critical/40 bg-critical/5 text-ink-900'
-                  : 'border-mist-200 bg-mist-50 text-ink-800',
+                  ? 'border-critical/40 bg-critical/10 text-ink-900'
+                  : 'border-white/70 bg-white/50 text-ink-800',
               )}
               data-testid="limit-verdict"
               data-over={overLimit}
@@ -174,61 +152,46 @@ export function SafeSpeed() {
                 </>
               )}
             </p>
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-mist-200 pt-5">
-              <p className="text-[13px] leading-relaxed text-ink-400">
-                <span className="font-mono">
-                  v = b(&minus;t&#7523; + &radic;(t&#7523;&sup2; + 2V/b))
-                </span>{' '}
-                with t&#7523; = {p.reactionTimeS} s, b = {p.decelSafeSpeedMps2} m/s&sup2;. Reaction
-                time from{' '}
-                {ALERT_PARAMS.reactionTimeS.provenance.ref.split('(')[0]?.trim().replace(/\.$/, '')}{' '}
-                (2000); the deceleration is an engineering choice between comfortable and emergency
-                braking.
+            <p className="mt-auto pt-5 text-[13px] leading-relaxed text-ink-400">
+              <span className="font-mono">
+                v = b(&minus;t&#7523; + &radic;(t&#7523;&sup2; + 2V/b))
+              </span>{' '}
+              with t&#7523; = {p.reactionTimeS} s, b = {p.decelSafeSpeedMps2} m/s&sup2;. Reaction
+              time from{' '}
+              {ALERT_PARAMS.reactionTimeS.provenance.ref.split('(')[0]?.trim().replace(/\.$/, '')}{' '}
+              (2000); the deceleration is an engineering choice between comfortable and emergency
+              braking.{' '}
+              <Badge kind="DEMO" className="ml-1">
+                Live calculation
+              </Badge>
+            </p>
+          </div>
+        </Reveal>
+        <Reveal delay={0.08} className="h-full">
+          <div className="glass glass-glow relative h-full min-h-[360px] overflow-hidden rounded-[22px] p-2">
+            <div className="relative h-full min-h-[340px] overflow-hidden rounded-[16px] bg-[#c9d8ee]">
+              <SceneSlot text="3D road unavailable. The numbers on the left are the same.">
+                <SafeSpeedStage
+                  className="absolute inset-0"
+                  input={input}
+                  lite={lite}
+                  frozen={reduce}
+                  fallback={
+                    <SceneFallback text="3D road needs WebGL. The numbers on the left are the same." />
+                  }
+                />
+              </SceneSlot>
+              <p className="glass pointer-events-none absolute left-3 top-3 rounded-full px-3 py-1 text-[12px] font-medium text-ink-800">
+                Green: safe speed · Grey and red: {FOG_LIMIT_KMH} km/h · light = reaction, dark =
+                braking
               </p>
-              <Badge kind="DEMO">Live calculation</Badge>
             </div>
           </div>
         </Reveal>
       </div>
-      <Reveal className="mt-12">
+      <Reveal className="mt-10">
         <LinkArrow to="/drive">See your safe speed in Drive mode</LinkArrow>
       </Reveal>
     </Section>
-  );
-}
-
-function Bar({
-  label,
-  segments,
-}: {
-  label: string;
-  segments: ReadonlyArray<{ w: string; cls: string }>;
-}) {
-  return (
-    <div className="pt-6">
-      <p className="mb-1.5 text-[13px] text-ink-600">{label}</p>
-      <div className="flex h-7 w-full overflow-hidden rounded-[2px] bg-mist-100">
-        {segments.map((s, i) => (
-          <div
-            key={i}
-            className={cn('h-full transition-[width] duration-300 ease-out', s.cls)}
-            style={{ width: s.w }}
-          />
-        ))}
-      </div>
-      <div className="mt-1 flex justify-between text-[11px] text-ink-400">
-        <span>0 m</span>
-        <span>{SCALE_M} m</span>
-      </div>
-    </div>
-  );
-}
-
-function Legend({ cls, text }: { cls: string; text: string }) {
-  return (
-    <span className="inline-flex items-center gap-2">
-      <span className={cn('size-3 rounded-[2px]', cls)} />
-      {text}
-    </span>
   );
 }

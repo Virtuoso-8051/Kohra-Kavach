@@ -47,6 +47,14 @@ export function watchForUpdates(
   };
 }
 
+/**
+ * Fallback for a missed toast: a downloaded update is activated on the next in-app navigation, but
+ * never while Drive mode is open (a reload would end the drive).
+ */
+export function shouldAutoApply(pathname: string, needRefresh: boolean): boolean {
+  return needRefresh && pathname !== '/drive' && !pathname.startsWith('/drive/');
+}
+
 /** Registers the service worker (production builds only) and wires it into the update store. */
 export async function registerServiceWorker(): Promise<void> {
   if (!('serviceWorker' in navigator)) return;
@@ -56,7 +64,12 @@ export async function registerServiceWorker(): Promise<void> {
       useUpdateStore.getState().setNeedRefresh(true);
     },
     onRegisteredSW(_url, registration) {
-      if (registration) watchForUpdates(registration);
+      if (!registration) return;
+      // Ask for a newer build right away (a plain reload does not always trigger the browser's own
+      // check on a long-lived tab), then keep checking, and re-check when the network returns.
+      registration.update().catch(() => undefined);
+      watchForUpdates(registration);
+      window.addEventListener('online', () => registration.update().catch(() => undefined));
     },
   });
   useUpdateStore.getState().setApply(() => updateSW(true));

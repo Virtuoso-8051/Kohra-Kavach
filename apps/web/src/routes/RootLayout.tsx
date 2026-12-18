@@ -1,19 +1,31 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Outlet, ScrollRestoration, useLocation } from 'react-router';
+import { AmbientBackground } from '../components/AmbientBackground';
 import { Footer } from '../components/Footer';
 import { Header } from '../components/Header';
 import { Preloader } from '../components/Preloader';
 import { UpdatePrompt } from '../components/UpdatePrompt';
 import { useBootStore } from '../lib/boot';
+import { shouldAutoApply, useUpdateStore } from '../lib/pwaUpdate';
 
 /** Drive mode owns the whole screen (no site header or footer). */
 export function RootLayout() {
   const { pathname } = useLocation();
   const immersive = pathname === '/drive' || pathname.startsWith('/drive/');
+  const marketing = pathname === '/' || pathname === '/diag';
   const markRouteReady = useBootStore((s) => s.markRouteReady);
   useEffect(() => {
     markRouteReady();
   }, [markRouteReady]);
+
+  // A waiting update that the user ignored is activated on their next navigation.
+  const firstPath = useRef(pathname);
+  useEffect(() => {
+    if (firstPath.current === pathname) return;
+    firstPath.current = pathname;
+    const { needRefresh, apply } = useUpdateStore.getState();
+    if (apply && shouldAutoApply(pathname, needRefresh)) void apply();
+  }, [pathname]);
 
   return (
     <>
@@ -24,6 +36,7 @@ export function RootLayout() {
         Skip to content
       </a>
       <Preloader />
+      {marketing && <AmbientBackground />}
       {!immersive && <Header />}
       <Outlet />
       {!immersive && <Footer />}

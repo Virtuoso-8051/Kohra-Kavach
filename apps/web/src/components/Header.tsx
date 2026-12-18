@@ -9,8 +9,6 @@ const NAV = [
   { to: '/drive', label: 'Drive' },
   { to: '/control', label: 'Control Room' },
   { to: '/lab', label: 'Fog Lab' },
-  { to: '/replay', label: 'Replay' },
-  { to: '/diag', label: 'Diagnostics' },
 ] as const;
 
 export function Header() {
@@ -59,7 +57,7 @@ export function Header() {
           </Button>
           <button
             type="button"
-            className="inline-flex size-11 items-center justify-center rounded-sm border border-mist-300 bg-white lg:hidden"
+            className="btn3d btn3d-glass inline-flex size-11 items-center justify-center rounded-[10px] lg:hidden"
             aria-label={open ? 'Close menu' : 'Open menu'}
             aria-expanded={open}
             aria-controls="mobile-nav"
@@ -73,14 +71,14 @@ export function Header() {
         <nav
           id="mobile-nav"
           aria-label="Main"
-          className="border-t border-mist-200 bg-mist-50 px-5 pb-5 pt-2 lg:hidden"
+          className="border-t border-white/70 bg-white/70 px-5 pb-5 pt-2 backdrop-blur-xl lg:hidden"
         >
           <ul className="flex flex-col">
             {NAV.map((n) => (
               <li key={n.to}>
                 <NavLink
                   to={n.to}
-                  className="flex min-h-12 items-center border-b border-mist-200 text-[17px] font-medium text-ink-900"
+                  className="flex min-h-12 items-center border-b border-ink-400/20 text-[17px] font-medium text-ink-900"
                 >
                   {n.label}
                 </NavLink>

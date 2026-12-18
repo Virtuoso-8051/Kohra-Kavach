@@ -8,13 +8,12 @@ const LINKS: ReadonlyArray<{ to: string; label: string }> = [
   { to: '/drive', label: 'Drive mode' },
   { to: '/control', label: 'Control Room' },
   { to: '/lab', label: 'Fog Lab' },
-  { to: '/replay', label: 'Replay' },
   { to: '/diag', label: 'Diagnostics' },
 ];
 
 export function Footer() {
   return (
-    <footer className="relative border-t border-mist-200 bg-mist-100">
+    <footer className="glass relative mt-10 rounded-t-[28px] border-b-0">
       <div className="mx-auto grid max-w-[1320px] gap-10 px-5 py-14 sm:px-8 md:grid-cols-[1.4fr_1fr_1fr]">
         <div>
           <Logo />
@@ -48,7 +47,7 @@ export function Footer() {
           </p>
         </div>
       </div>
-      <div className="border-t border-mist-200">
+      <div className="border-t border-ink-400/15">
         <p className="mx-auto max-w-[1320px] px-5 py-5 text-[13px] text-ink-400 sm:px-8">
           Kohra Kavach is a research prototype. It supports drivers; it never replaces careful
           driving.
