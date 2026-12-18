@@ -6,10 +6,9 @@
  * Signed with the function's execution-role credentials (Lambda environment), whose only S3
  * permission is s3:PutObject on the recordings prefix.
  */
-import type { APIGatewayProxyEventV2 } from 'aws-lambda';
 import { RecordingChunkRequest, RecordingChunkResponse, RecordingId } from '@kk/core/protocol';
 import { requireEnv } from '../lib/env.js';
-import { NO_STORE, apiError, ok, withRequest } from '../lib/http.js';
+import { NO_STORE, apiError, ok, readJsonBody, withRequest } from '../lib/http.js';
 import { logger } from '../lib/log.js';
 import { CHUNK_BYTES, PRESIGN_EXPIRES_S, RECORDING_CONTENT_TYPE, chunkKey } from '../lib/recordings.js';
 import { presignPost } from '../lib/s3-post.js';
@@ -27,7 +26,7 @@ export const handler = withRequest('recording-chunk', async (event, context) => 
     return apiError(400, 'invalid_recording_id', 'recordingId must be 8-64 characters: letters, digits, _ or -.', context.awsRequestId);
   }
 
-  const body = readJsonBody(event);
+  const body = readJsonBody(event, MAX_BODY_BYTES);
   if (!body.ok) return apiError(body.status, body.error, body.message, context.awsRequestId);
 
   const req = RecordingChunkRequest.safeParse(body.value);
@@ -61,20 +60,3 @@ export const handler = withRequest('recording-chunk', async (event, context) => 
   logger.info('recording chunk presigned', { recordingId: id.data, seq: req.data.seq, bytes: req.data.bytes });
   return ok(RecordingChunkResponse, { url: post.url, fields: post.fields, key, expiresMs: post.expiresMs }, NO_STORE);
 });
-
-type BodyResult = { ok: true; value: unknown } | { ok: false; status: number; error: string; message: string };
-
-function readJsonBody(event: APIGatewayProxyEventV2): BodyResult {
-  if (event.body === undefined || event.body === '') {
-    return { ok: false, status: 400, error: 'missing_body', message: 'A JSON body is required.' };
-  }
-  const text = event.isBase64Encoded ? Buffer.from(event.body, 'base64').toString('utf8') : event.body;
-  if (Buffer.byteLength(text, 'utf8') > MAX_BODY_BYTES) {
-    return { ok: false, status: 413, error: 'body_too_large', message: `The JSON body must be at most ${MAX_BODY_BYTES} bytes.` };
-  }
-  try {
-    return { ok: true, value: JSON.parse(text) as unknown };
-  } catch {
-    return { ok: false, status: 400, error: 'invalid_json', message: 'The body is not valid JSON.' };
-  }
-}

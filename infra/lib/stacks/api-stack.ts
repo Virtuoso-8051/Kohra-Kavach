@@ -4,7 +4,7 @@
  */
 import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
 import { AccessLogFormat } from 'aws-cdk-lib/aws-apigateway';
-import { CorsHttpMethod, HttpApi, HttpMethod, HttpStage, LogGroupLogDestination } from 'aws-cdk-lib/aws-apigatewayv2';
+import { CfnStage, CorsHttpMethod, HttpApi, HttpMethod, HttpStage, LogGroupLogDestination } from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
@@ -13,9 +13,11 @@ import { RECORDINGS_PREFIX } from '../config.js';
 import { KkFunction } from '../kk-function.js';
 import { acknowledge } from '../nag.js';
 import type { DataStack } from './data-stack.js';
+import type { WorkflowsStack } from './workflows-stack.js';
 
 export interface ApiStackProps extends StackProps {
   data: DataStack;
+  workflows: WorkflowsStack;
   /** Amplify branch URL (CORS origin). */
   webOrigin: string;
   devOrigins: string[];
@@ -23,6 +25,16 @@ export interface ApiStackProps extends StackProps {
 
 /** Stage throttling (requests per second, burst). */
 export const API_THROTTLE = { rateLimit: 50, burstLimit: 100 } as const;
+
+/** Header of the optional demo key on the compute routes (services/src/lib/workflows.ts). */
+export const DEMO_KEY_HEADER = 'x-kk-demo-key';
+
+/**
+ * Routes that start paid compute: 2 requests per minute, burst 2 (plus one active run per kind).
+ * RouteSettings is raw JSON in CloudFormation, so the keys are written in PascalCase here.
+ */
+export const COMPUTE_ROUTE_THROTTLE = { ThrottlingRateLimit: 2 / 60, ThrottlingBurstLimit: 2 } as const;
+export const COMPUTE_ROUTES = ['POST /v1/montecarlo', 'POST /v1/scenarios'] as const;
 
 /** Access log line: no IPs or user agents (privacy, plan §10). */
 const ACCESS_LOG_FORMAT = JSON.stringify({
@@ -102,7 +114,7 @@ export class ApiStack extends Stack {
       corsPreflight: {
         allowOrigins: [props.webOrigin, ...props.devOrigins],
         allowMethods: [CorsHttpMethod.GET, CorsHttpMethod.POST],
-        allowHeaders: ['content-type', 'authorization'],
+        allowHeaders: ['content-type', 'authorization', DEMO_KEY_HEADER],
         maxAge: Duration.hours(1),
       },
     });
@@ -111,7 +123,7 @@ export class ApiStack extends Stack {
       retention: RetentionDays.TWO_WEEKS,
       removalPolicy: RemovalPolicy.DESTROY,
     });
-    new HttpStage(this, 'DefaultStage', {
+    const stage = new HttpStage(this, 'DefaultStage', {
       httpApi: api,
       stageName: '$default',
       autoDeploy: true,
@@ -128,13 +140,23 @@ export class ApiStack extends Stack {
       ['/v1/corridors', HttpMethod.GET, corridors],
       ['/v1/recordings/{recordingId}/chunks', HttpMethod.POST, recordingChunks],
     ];
+    const wf = props.workflows;
+    routes.push(
+      ['/v1/montecarlo', HttpMethod.POST, wf.startMonteCarlo],
+      ['/v1/scenarios', HttpMethod.POST, wf.startScenario],
+      ['/v1/runs/{runId}', HttpMethod.GET, wf.runStatus],
+      ['/v1/runs/{runId}/result', HttpMethod.GET, wf.runResult],
+    );
     for (const [path, method, fn] of routes) {
-      api.addRoutes({ path, methods: [method], integration: new HttpLambdaIntegration(`${fn.node.id}Integration`, fn.fn) });
+      const added = api.addRoutes({ path, methods: [method], integration: new HttpLambdaIntegration(`${fn.node.id}Integration`, fn.fn) });
+      // Route settings name routes by key, so the stage must be updated after the routes exist.
+      for (const r of added) stage.node.addDependency(r);
     }
+    (stage.node.defaultChild as CfnStage).routeSettings = Object.fromEntries(COMPUTE_ROUTES.map((key) => [key, { ...COMPUTE_ROUTE_THROTTLE }]));
     acknowledge(api, {
       id: 'AwsSolutions-APIG4',
       reason:
-        'Anonymous by design (drivers have no accounts, plan §10): read-only clock/corridors/state and short-lived presigned uploads. Abuse is bounded by stage throttling, strict input validation and signed S3 policies. Operator routes will get a JWT authorizer (plan §9).',
+        'Anonymous by design (drivers have no accounts, plan §10): read-only clock/corridors/state/run status, short-lived presigned uploads, and the two compute routes (Monte Carlo, Ghost Fleet), which are throttled to 2 requests/minute per route, allow one active run per kind, and can require a demo key header. Abuse is bounded by throttling, strict input validation and signed S3 policies. Operator routes will get a JWT authorizer (plan §9).',
     });
 
     this.apiBaseUrl = api.apiEndpoint;

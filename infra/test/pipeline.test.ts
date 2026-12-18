@@ -20,7 +20,7 @@ describe('KkPipeline', () => {
   it('keeps rule SQL and Lambda envelope parsing in sync', () => {
     expect(ENVELOPE_FIELDS).toEqual(SERVICE_ENVELOPE);
     expect(fusionSql()).toBe(
-      "SELECT *, topic() AS kkTopic, timestamp() AS kkRxMs, clientid() AS kkClientId FROM 'kk/v1/rep/#' WHERE topic(4) <> 'smoke-test' AND topic(4) <> 'diag-test'",
+      "SELECT *, topic() AS kkTopic, timestamp() AS kkRxMs, clientid() AS kkClientId, principal() AS kkPrincipal FROM 'kk/v1/rep/#' WHERE topic(4) <> 'smoke-test' AND topic(4) <> 'diag-test'",
     );
     expect(latencySql('FAST')).toContain("WHERE path = 'FAST'");
   });

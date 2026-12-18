@@ -81,3 +81,40 @@ export function withRequest(route: string, fn: HttpHandler): HttpHandler {
     }
   };
 }
+
+export type BodyResult = { ok: true; value: unknown } | { ok: false; status: number; error: string; message: string };
+
+/**
+ * Parse a JSON request body of at most `maxBytes`. `allowEmpty` returns `undefined` for a missing
+ * or blank body (routes with a demo preset) instead of a 400.
+ */
+export function readJsonBody(event: APIGatewayProxyEventV2, maxBytes: number, allowEmpty = false): BodyResult {
+  const raw = event.body ?? '';
+  const text = event.isBase64Encoded ? Buffer.from(raw, 'base64').toString('utf8') : raw;
+  if (text.trim() === '') {
+    return allowEmpty ? { ok: true, value: undefined } : { ok: false, status: 400, error: 'missing_body', message: 'A JSON body is required.' };
+  }
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+    return { ok: false, status: 413, error: 'body_too_large', message: `The JSON body must be at most ${maxBytes} bytes.` };
+  }
+  try {
+    return { ok: true, value: JSON.parse(text) as unknown };
+  } catch {
+    return { ok: false, status: 400, error: 'invalid_json', message: 'The body is not valid JSON.' };
+  }
+}
+
+/** Header value by case-insensitive name (HTTP API lower-cases them, tests may not). */
+export function headerOf(event: APIGatewayProxyEventV2, name: string): string | undefined {
+  const wanted = name.toLowerCase();
+  for (const [k, v] of Object.entries(event.headers ?? {})) if (k.toLowerCase() === wanted) return v;
+  return undefined;
+}
+
+/** First few zod issues as one readable line. */
+export function issuesText(issues: ReadonlyArray<{ path: PropertyKey[]; message: string }>): string {
+  return issues
+    .slice(0, 3)
+    .map((i) => `${i.path.map(String).join('.') || 'body'}: ${i.message}`)
+    .join('; ');
+}

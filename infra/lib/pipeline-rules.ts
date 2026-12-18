@@ -8,18 +8,21 @@ import { topicFilters } from '@kk/core/protocol';
 import type { LatencyPath } from '@kk/core/protocol';
 
 export const IOT_SQL_VERSION = '2016-03-23';
-export const ENVELOPE_FIELDS = { topic: 'kkTopic', rxMs: 'kkRxMs', clientId: 'kkClientId' } as const;
+export const ENVELOPE_FIELDS = { topic: 'kkTopic', rxMs: 'kkRxMs', clientId: 'kkClientId', principal: 'kkPrincipal' } as const;
 
 /** Message plus topic and receive time (lake archive and the flow stream). */
 export function archiveSql(filter: string): string {
   return `SELECT *, topic() AS ${ENVELOPE_FIELDS.topic}, timestamp() AS ${ENVELOPE_FIELDS.rxMs} FROM '${filter}'`;
 }
 
-/** Reports for fusion: plus the MQTT client id; test corridors never reach fusion. */
+/**
+ * Reports for fusion: plus the MQTT client id and the authenticated principal (lets fusion trust
+ * Ghost Fleet publishes made with the fleet Lambda's role); test corridors never reach fusion.
+ */
 export function fusionSql(): string {
   const where = IGNORED_CORRIDORS.map((c) => `topic(4) <> '${c}'`).join(' AND ');
   return (
-    `SELECT *, topic() AS ${ENVELOPE_FIELDS.topic}, timestamp() AS ${ENVELOPE_FIELDS.rxMs}, clientid() AS ${ENVELOPE_FIELDS.clientId} ` +
+    `SELECT *, topic() AS ${ENVELOPE_FIELDS.topic}, timestamp() AS ${ENVELOPE_FIELDS.rxMs}, clientid() AS ${ENVELOPE_FIELDS.clientId}, principal() AS ${ENVELOPE_FIELDS.principal} ` +
     `FROM '${topicFilters.allRep}'${where ? ` WHERE ${where}` : ''}`
   );
 }

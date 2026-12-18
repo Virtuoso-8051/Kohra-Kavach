@@ -36,6 +36,8 @@ import type { RealtimeStack } from './realtime-stack.js';
 export interface PipelineStackProps extends StackProps {
   data: DataStack;
   realtime: RealtimeStack;
+  /** Role id of the Ghost Fleet Lambda: fusion trusts src 'ghost' only from this principal. */
+  ghostFleetRoleId: string;
 }
 
 /** Provisioned shards. Never on-demand Advantage (account-level minimum billing, research/07 D4). */
@@ -104,6 +106,7 @@ export class PipelineStack extends Stack {
         RATE_LIMIT_TABLE: tables.rateLimit.tableName,
         EVENT_BUS_NAME: this.bus.eventBusName,
         IOT_ENDPOINT: iotEndpoint,
+        GHOST_FLEET_ROLE_ID: props.ghostFleetRoleId,
       },
     });
     this.fusion.addToRolePolicy(new PolicyStatement({ sid: 'FusionState', actions: ['dynamodb:GetItem', 'dynamodb:PutItem'], resources: [tables.hazards.tableArn] }));
