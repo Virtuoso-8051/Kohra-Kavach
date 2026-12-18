@@ -26,6 +26,7 @@ export function HazardCard({
   visibilityM,
   cruiseKmh,
   onWhy,
+  live,
 }: {
   status: DriveStatus;
   alert: AlertView | null;
@@ -34,6 +35,8 @@ export function HazardCard({
   visibilityM: number;
   cruiseKmh: number;
   onWhy: () => void;
+  /** Idle copy for Live mode: the chosen role and corridor id ('auto' = nearest). */
+  live?: { role: 'LEAD' | 'FOLLOWER'; corridor: string };
 }) {
   if (status === 'idle' || !alert) {
     return (
@@ -47,8 +50,20 @@ export function HazardCard({
           {t(lang, 'drive.idle.title')}
         </p>
         <p className="mt-2 text-[clamp(15px,2.6svh,18px)] leading-snug text-d-muted">
-          {t(lang, 'drive.idle.body')}
+          {live ? t(lang, 'drive.idle.live') : t(lang, 'drive.idle.body')}
         </p>
+        {live && (
+          <p
+            className="mt-2 text-[clamp(14px,2.3svh,16px)] font-semibold leading-snug"
+            data-testid="idle-live-meta"
+          >
+            {t(lang, 'drive.idle.liveMeta', {
+              role: t(lang, `drive.role.${live.role}` as MsgId),
+              corridor:
+                live.corridor === 'auto' ? t(lang, 'drive.corridor.auto') : live.corridor,
+            })}
+          </p>
+        )}
       </div>
     );
   }

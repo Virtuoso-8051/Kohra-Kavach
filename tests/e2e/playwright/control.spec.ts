@@ -28,7 +28,8 @@ test.describe('control room', () => {
     await expect(page.getByTestId('kpi-hazards-value')).toHaveText('1');
     await expect(page.getByTestId('control-map')).toHaveAttribute('data-waves', /[1-9]/);
     const item = page.getByTestId('incident-item').first();
-    await expect(item).toContainText('km 3.0');
+    // The mock stops the queue part-way along the corridor, whatever its current length.
+    await expect(item).toContainText(/km \d+\.\d/);
     await expect(item).toContainText('SIMULATED');
     await expect(page.getByTestId('fog-category')).toHaveText('Dense fog');
   });

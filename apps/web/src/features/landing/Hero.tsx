@@ -1,6 +1,8 @@
 import { motion, useReducedMotion, useScroll, useTransform } from 'motion/react';
 import { useRef } from 'react';
+import { Link } from 'react-router';
 import { Badge } from '../../components/Badge';
+import { useLiveStatus } from './useLiveStatus';
 import { Button } from '../../components/Button';
 import { FogLayer } from '../../components/FogLayer';
 import { WordReveal } from '../../components/Reveal';
@@ -12,15 +14,7 @@ export function Hero() {
     <section className="haze relative overflow-hidden" aria-labelledby="hero-title">
       <FogLayer />
       <div className="relative mx-auto max-w-[1320px] px-5 pb-8 pt-16 sm:px-8 sm:pt-24">
-        <div
-          className="mb-8 inline-flex items-center gap-3 rounded-full border border-mist-300 bg-white/80 py-1.5 pl-2 pr-4 backdrop-blur"
-          data-testid="hero-status"
-        >
-          <Badge kind="SIMULATED" />
-          <span className="text-[14px] text-ink-800">
-            12 vehicles online on the Yamuna Expressway (Ghost Fleet demo)
-          </span>
-        </div>
+        <LiveStatusPill />
         <WordReveal
           text="Invisible brake lights for India's fog highways"
           start={introReady}
@@ -45,6 +39,42 @@ export function Hero() {
       </div>
       <HeroScene />
     </section>
+  );
+}
+
+/** Real status from the backend: vehicles seen on telemetry and active hazards. No fixed numbers. */
+function LiveStatusPill() {
+  const { vehicles, simulated, hazards } = useLiveStatus();
+  const live = vehicles > 0;
+  return (
+    <div
+      className="mb-8 inline-flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border border-mist-300 bg-white/80 py-1.5 pl-2 pr-4 backdrop-blur"
+      data-testid="hero-status"
+      data-live={live ? 'true' : 'false'}
+    >
+      {live && (
+        <>
+          <Badge kind="LIVE" />
+          <span className="text-[14px] text-ink-800" data-testid="hero-status-counts">
+            {vehicles} {vehicles === 1 ? 'vehicle' : 'vehicles'} live · {hazards}{' '}
+            {hazards === 1 ? 'hazard' : 'hazards'}
+            {simulated > 0 && (
+              <span className="text-ink-600">
+                {' '}
+                ({simulated === vehicles ? 'all' : simulated} simulated)
+              </span>
+            )}
+          </span>
+        </>
+      )}
+      <Link
+        to="/control"
+        data-testid="hero-control-link"
+        className="text-[14px] font-medium text-brand-700 underline decoration-brand-500/40 underline-offset-4 hover:decoration-brand-700"
+      >
+        {live ? 'Open Control Room →' : 'Control Room →'}
+      </Link>
+    </div>
   );
 }
 

@@ -3,7 +3,7 @@
  * per source object so deck only re-uploads what changed; vehicles, hazard pulses and the warning
  * wave are rebuilt every frame (small arrays).
  */
-import { carriagewayOf, slicePolyline, type LonLatTuple } from '@kk/core/geo';
+import { carriagewayOf, pointAtChainage, slicePolyline, type LonLatTuple } from '@kk/core/geo';
 import type { Carriageway, Corridor, FlowState, FogState, HazardState } from '@kk/core/protocol';
 import type { Layer } from '@deck.gl/core';
 import {
@@ -79,7 +79,45 @@ export function roadData(corridor: Corridor): PathDatum[] {
   return d;
 }
 
-function sliceOf(cw: Carriageway, fromM: number, toM: number): LonLatTuple[] | null {
+/** Display names for the roads we ship; anything else falls back to the corridor's own name. */
+const CORRIDOR_LABELS: Record<string, string> = {
+  'patna-gaya': 'NH-22 · Sipara–Parsa — test route',
+  'pupun-road': 'Punpun Road · Sipara — test route',
+  'yamuna-exp': 'Yamuna Expressway — demo corridor',
+};
+
+export function corridorLabel(corridor: Corridor): string {
+  return CORRIDOR_LABELS[corridor.id] ?? corridor.name;
+}
+
+interface LabelDatum {
+  position: [number, number];
+  text: string;
+}
+
+const labelCache = new WeakMap<Corridor, LabelDatum[]>();
+
+/** One label at the first carriageway's midpoint: the corridor name and where each side leads. */
+export function labelData(corridor: Corridor): LabelDatum[] {
+  let d = labelCache.get(corridor);
+  if (!d) {
+    d = [];
+    const cw = corridor.carriageways[0];
+    if (cw) {
+      try {
+        const p = pointAtChainage(cw, cw.lengthM * 0.5);
+        const ways = corridor.carriageways.map((c) => c.towards).join('  |  ');
+        d.push({ position: [p.lon, p.lat], text: `${corridorLabel(corridor)}\n${ways}` });
+      } catch {
+        /* a degenerate carriageway has no midpoint to label */
+      }
+    }
+    labelCache.set(corridor, d);
+  }
+  return d;
+}
+
+function sliceOf(cw: Carriageway,fromM: number, toM: number): LonLatTuple[] | null {
   if (!(toM > fromM)) return null;
   try {
     return slicePolyline(cw, fromM, toM).coords;
@@ -205,6 +243,29 @@ export function buildLayers(ctx: LayerContext): Layer[] {
       capRounded: true,
       jointRounded: true,
       ...flat,
+    }),
+    new TextLayer<LabelDatum>({
+      id: 'road-name',
+      data: labelData(corridor),
+      getPosition: (d) => d.position,
+      getText: (d) => d.text,
+      getSize: 12,
+      sizeUnits: 'pixels',
+      getColor: [11, 15, 20, 255],
+      fontFamily: 'Archivo Variable, Archivo, system-ui, sans-serif',
+      fontWeight: 600,
+      lineHeight: 1.25,
+      background: true,
+      backgroundPadding: [8, 4, 8, 4],
+      getBackgroundColor: [255, 255, 255, 225],
+      getBorderColor: [11, 15, 20, 90],
+      getBorderWidth: 1,
+      getPixelOffset: [0, -20],
+      getTextAnchor: 'middle',
+      getAlignmentBaseline: 'bottom',
+      parameters: { depthCompare: 'always' },
+      billboard: true,
+      characterSet: 'auto',
     }),
   );
 

@@ -26,13 +26,20 @@ export async function loadControlCorridor(id: string): Promise<Corridor> {
   return corridor;
 }
 
-/** Shown when the corridor index can't be loaded: the two corridors we ship. */
+/** Shown when the corridor index can't be loaded: the corridors we ship. */
 export const FALLBACK_CORRIDORS: CorridorIndexEntry[] = [
   {
     id: 'patna-gaya',
-    name: 'Patna–Gaya Road (NH-22)',
-    nameHi: 'पटना–गया रोड',
-    bbox: [85.108, 25.523, 85.128, 25.58],
+    name: 'Patna–Gaya Road (Sipara–Parsa)',
+    nameHi: 'पटना–गया रोड (सिपारा–परसा)',
+    bbox: [85.10899, 25.523245, 85.127969, 25.579499],
+    carriageways: [],
+  },
+  {
+    id: 'pupun-road',
+    name: 'Pupun Road (Sipara)',
+    nameHi: 'पुनपुन रोड (सिपारा)',
+    bbox: [85.123177, 25.563616, 85.127969, 25.579498],
     carriageways: [],
   },
   {

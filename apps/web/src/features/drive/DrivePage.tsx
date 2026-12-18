@@ -406,6 +406,7 @@ export function DrivePage() {
           visibilityM={outcome?.visibilityM ?? visibilityM}
           cruiseKmh={outcome?.cruiseKmh ?? 0}
           onWhy={() => setWhyOpen(true)}
+          {...(isLive ? { live: { role: settings.role, corridor: settings.corridor } } : {})}
         />
         {running && isLive && <LiveStrip lang={lang} />}
       </section>

@@ -19,9 +19,20 @@ const STRINGS = {
   },
   'drive.idle.title': { en: 'Ready for the fog', hi: 'कोहरे के लिए तैयार' },
   'drive.idle.body': {
-    en: 'This build plays a scripted demo drive on the Yamuna Expressway. Live GPS and motion sensors arrive in the next build.',
-    hi: 'यह संस्करण यमुना एक्सप्रेसवे पर एक तय डेमो ड्राइव चलाता है। असली GPS और मोशन सेंसर अगले संस्करण में आएँगे।',
+    en: 'Scripted demo on the Yamuna Expressway (no real sensors).',
+    hi: 'यमुना एक्सप्रेसवे पर तय डेमो (असली सेंसर नहीं)।',
   },
+  'drive.idle.live': {
+    en: 'Live mode: real GPS and motion. Tap Check phone and start. Recording starts automatically.',
+    hi: 'लाइव मोड: असली GPS और मोशन। फ़ोन जाँचें और शुरू करें दबाएँ। रिकॉर्डिंग अपने आप शुरू होगी।',
+  },
+  'drive.idle.liveMeta': {
+    en: 'Role: {role} · Corridor: {corridor}',
+    hi: 'भूमिका: {role} · कॉरिडोर: {corridor}',
+  },
+  'drive.role.LEAD': { en: 'Lead', hi: 'आगे वाला' },
+  'drive.role.FOLLOWER': { en: 'Follower', hi: 'पीछे वाला' },
+  'drive.corridor.auto': { en: 'nearest to you', hi: 'आपके सबसे पास' },
   'drive.none.title': { en: 'No stopped traffic ahead', hi: 'आगे कोई रुका ट्रैफ़िक नहीं' },
   'drive.none.body': {
     en: 'Listening {km} km ahead on your carriageway',

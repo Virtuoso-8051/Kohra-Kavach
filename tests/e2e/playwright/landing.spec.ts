@@ -9,7 +9,10 @@ test.describe('landing page', () => {
         name: /Invisible brake lights for India's fog highways/,
       }),
     ).toBeVisible();
-    await expect(page.getByTestId('hero-status')).toContainText('SIMULATED');
+    // Real status only: with no live vehicles there is no fake count, just the Control Room link.
+    await expect(page.getByTestId('hero-status')).not.toContainText('vehicles live');
+    await expect(page.getByTestId('hero-status')).not.toContainText('Yamuna');
+    await expect(page.getByTestId('hero-control-link')).toHaveText('Control Room →');
     await expect(page.getByTestId('cta-drive')).toBeVisible();
     await expect(page.getByTestId('cta-lab')).toBeVisible();
     // Preloader is gone once the page is ready.

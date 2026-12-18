@@ -53,7 +53,7 @@ function SegButton({
       title={title}
       onClick={onClick}
       className={cn(
-        'inline-flex min-h-11 items-center gap-2 px-4 text-[14px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+        'inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap px-4 text-[14px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40',
         active ? 'bg-ink-900 text-white' : 'bg-white text-ink-900 hover:bg-mist-100',
       )}
     >
@@ -161,11 +161,14 @@ export function ControlRoomPage() {
         )}
 
         {/* Controls */}
-        <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-5rem)] flex-wrap items-start gap-2">
+        <div
+          data-testid="control-toolbar"
+          className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-5.5rem)] flex-wrap items-start gap-2"
+        >
           <div
             role="radiogroup"
             aria-label="Corridor"
-            className="pointer-events-auto flex overflow-hidden rounded-[2px] border border-ink-900 shadow-card"
+            className="pointer-events-auto flex max-w-full overflow-x-auto rounded-[2px] border border-ink-900 shadow-card [scrollbar-width:none]"
           >
             {index.map((c) => (
               <SegButton
@@ -181,7 +184,7 @@ export function ControlRoomPage() {
           <div
             role="radiogroup"
             aria-label="Map style"
-            className="pointer-events-auto flex overflow-hidden rounded-[2px] border border-ink-900 shadow-card"
+            className="pointer-events-auto flex shrink-0 overflow-hidden rounded-[2px] border border-ink-900 shadow-card"
           >
             <SegButton
               testId="style-satellite"
@@ -208,7 +211,7 @@ export function ControlRoomPage() {
             data-testid="follow-toggle"
             onClick={() => setFollow(!follow)}
             className={cn(
-              'pointer-events-auto inline-flex min-h-11 items-center gap-2 rounded-[2px] border border-ink-900 px-4 text-[14px] font-medium shadow-card transition-colors',
+              'pointer-events-auto inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-[2px] border border-ink-900 px-4 text-[14px] font-medium shadow-card transition-colors',
               follow ? 'bg-brand-500 text-white' : 'bg-white text-ink-900 hover:bg-mist-100',
             )}
           >
