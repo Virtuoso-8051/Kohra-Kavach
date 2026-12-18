@@ -48,5 +48,10 @@ export function customHeadersYaml(headers: ReadonlyArray<{ key: string; value: s
   for (const h of headers) {
     lines.push(`      - key: ${quote(h.key)}`, `        value: ${quote(h.value)}`);
   }
+  // The app shell, service worker and runtime config must always revalidate, otherwise a reload
+  // keeps serving an old build (hashed assets under /assets stay long-cacheable).
+  for (const p of ['/index.html', '/sw.js', '/registerSW.js', '/config.json', '/manifest.webmanifest', '/']) {
+    lines.push(`  - pattern: ${quote(p)}`, '    headers:', `      - key: 'Cache-Control'`, `        value: 'no-cache, no-store, must-revalidate'`);
+  }
   return `${lines.join('\n')}\n`;
 }

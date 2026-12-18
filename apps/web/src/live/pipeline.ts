@@ -390,6 +390,7 @@ export class LivePipeline {
 
     this.ownSpots = this.ownSpots.filter((o) => nowMs - o.tMs <= LIVE_TUNING.ownSpotMemoryMs);
     const isOwn = (h: HazardState) =>
+      (h.reporterSids?.includes(this.o.sid) ?? false) ||
       this.ownIds.has(h.lastEventId) ||
       this.ownSpots.some(
         (o) =>

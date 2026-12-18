@@ -237,3 +237,51 @@ describe('live pipeline (synthetic two-vehicle trace on test-highway-b sb)', () 
     expect(frame.alert.hazard).toBeNull();
   });
 });
+
+describe('live pipeline: fused hazards this phone reported (reporterSids)', () => {
+  it('ignores a fused hazard whose reporterSids include my sid; alerts when only others reported it', async () => {
+    const { broker, follower, advance, now } = setup();
+    for (let i = 0; i < 4; i++) {
+      advance(1000);
+      follower.pipeline.onGps(fixAt(300 + i * 8, 8, now()));
+    }
+    const hazard = (reporterSids: string[]) => ({
+      hazardId: 'hz-000002',
+      corridor: 'test-highway-b',
+      cw: CW,
+      band: 0,
+      status: 'CONFIRMED' as const,
+      headChainageM: 1000,
+      tailChainageM: 950,
+      tailSpeedMps: 0,
+      confidence: 0.9,
+      vehicles: 2,
+      kinds: ['STOPPED' as const],
+      lat: 25.57,
+      lon: 85.12,
+      firstSeenMs: now() - 2000,
+      updatedMs: now(),
+      expiresMs: now() + 600_000,
+      lastReportTDetectMs: now() - 800,
+      lastEventId: '11111111-2222-4333-8444-555555555558',
+      demo: true,
+      reporterSids,
+    });
+    const band = (reporterSids: string[]) => ({
+      v: 1 as const,
+      type: 'hazband' as const,
+      corridor: 'test-highway-b',
+      cw: CW,
+      band: 0,
+      publishedMs: now(),
+      hazards: [hazard(reporterSids)],
+    });
+    broker.publish(topics.haz('test-highway-b', CW, 0), band(['s-lead-0001', 's-follow-001']), true, null);
+    await settle();
+    expect(follower.pipeline.tick().alert.hazard).toBeNull();
+
+    broker.publish(topics.haz('test-highway-b', CW, 0), band(['s-lead-0001']), true, null);
+    await settle();
+    expect(follower.pipeline.tick().alert.hazard?.hazardId).toBe('hz-000002');
+  });
+});

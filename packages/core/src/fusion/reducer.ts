@@ -44,7 +44,11 @@ export interface FusionMember {
   readonly tMs: number;
   /** Reported STOPPED/OPS, or seen stopped in telemetry. */
   readonly stopped: boolean;
-  /** Seen moving again after reporting. Moving members do not shape head and tail. */
+  /**
+   * Left the hazard: seen faster than memberMovingSpeedMps or further than memberLeaveRadiusM from
+   * its report position. Members that left do not shape head and tail. `chainageM` stays the
+   * report (stop) position: sightings never move a member, so the hazard cannot walk with a phone.
+   */
   readonly moving: boolean;
 }
 
@@ -72,6 +76,13 @@ export interface FusedHazard {
   readonly lastEventId: string;
   readonly demo: boolean;
   readonly clearedMs: number | null;
+  /**
+   * Since when no stopped member remains after a member left (null/absent = not orphaned).
+   * Optional so states stored before this field existed still load.
+   */
+  readonly orphanSinceMs?: number | null;
+  /** Reached CONFIRMED at least once (optional for states stored before this field existed). */
+  readonly everConfirmed?: boolean;
   readonly evidence: Readonly<Record<string, Evidence>>;
   readonly members: Readonly<Record<string, FusionMember>>;
   readonly tailTrack: readonly TailPoint[];
@@ -104,7 +115,8 @@ export type ReportOutcome =
   | 'IGNORED_CORRIDOR'
   | 'STALE'
   | 'FUTURE'
-  | 'FOG_ONLY';
+  | 'FOG_ONLY'
+  | 'LOW_CONFIDENCE';
 
 export interface FusionResult {
   readonly state: FusionState;
@@ -225,9 +237,37 @@ function negativeAt(evidence: Readonly<Record<string, Evidence>>, nowMs: number,
   return s;
 }
 
-/** p = sigmoid(L(t)). */
-export function confidenceAt(h: Pick<FusedHazard, 'evidence'>, nowMs: number, params: FusionParams = fusionParams()): number {
-  return sigmoid(logOddsAt(h.evidence, nowMs, params));
+/** p = sigmoid(L(t)). Pass a whole FusedHazard to get the single-reporter CANDIDATE decay. */
+export function confidenceAt(
+  h: Pick<FusedHazard, 'evidence'> & Partial<Pick<FusedHazard, 'status' | 'members' | 'everConfirmed'>>,
+  nowMs: number,
+  params: FusionParams = fusionParams(),
+): number {
+  return sigmoid(logOddsAt(h.evidence, nowMs, hazardParams(h, params)));
+}
+
+/**
+ * Effective parameters for one hazard: a never-confirmed CANDIDATE with at most one reporter decays
+ * with candidateTauS (also once CLEARED, so its published confidence keeps falling instead of jumping).
+ */
+export function hazardParams(
+  h: Partial<Pick<FusedHazard, 'status' | 'members' | 'everConfirmed'>>,
+  params: FusionParams,
+): FusionParams {
+  const candidate = h.status === 'CANDIDATE' || (h.status === 'CLEARED' && h.everConfirmed === false);
+  if (!candidate || !h.members || Object.keys(h.members).length > 1) return params;
+  return { ...params, decayTauS: params.candidateTauS };
+}
+
+/** Orphaned: some member left and no stopped member remains. */
+function isOrphan(members: Readonly<Record<string, FusionMember>>): boolean {
+  const ms = Object.values(members);
+  return ms.some((m) => m.moving) && !ms.some((m) => m.stopped && !m.moving);
+}
+
+function trackOrphan(h: FusedHazard, nowMs: number): FusedHazard {
+  const since = isOrphan(h.members) ? (h.orphanSinceMs ?? nowMs) : null;
+  return since === (h.orphanSinceMs ?? null) ? h : { ...h, orphanSinceMs: since };
 }
 
 /**
@@ -381,13 +421,15 @@ function reshape(h: FusedHazard, tMs: number, nowMs: number, params: FusionParam
 }
 
 /** Advance the status machine at nowMs. `positiveReport`: a supporting report just arrived. */
-function evolve(h: FusedHazard, nowMs: number, params: FusionParams, positiveReport: boolean): FusedHazard {
+function evolve(h: FusedHazard, nowMs: number, baseParams: FusionParams, positiveReport: boolean): FusedHazard {
   if (h.status === 'CLEARED') return h;
+  const params = hazardParams(h, baseParams);
+  const orphaned = h.orphanSinceMs != null && nowMs - h.orphanSinceMs >= params.orphanClearS * 1000;
   const L = logOddsAt(h.evidence, nowMs, params);
   const p = sigmoid(L);
   const support = supportAt(h.evidence, nowMs, params);
   const expired = nowMs - h.lastReportMs >= params.hardTtlS * 1000;
-  if (expired || p < params.clearedProbability || support < params.supportFloorLogOdds) {
+  if (expired || orphaned || p < params.clearedProbability || support < params.supportFloorLogOdds) {
     return { ...h, status: 'CLEARED', clearedMs: nowMs };
   }
   const growing = h.tailSpeedMps < -params.growingTailSpeedMps;
@@ -408,7 +450,8 @@ function evolve(h: FusedHazard, nowMs: number, params: FusionParams, positiveRep
       if (positiveReport && p > params.confirmProbability) status = confirmedOrGrowing;
       break;
   }
-  return status === h.status ? h : { ...h, status };
+  if (status === h.status) return h;
+  return { ...h, status, ...(status === 'CONFIRMED' || status === 'GROWING' ? { everConfirmed: true } : {}) };
 }
 
 /** Mark as changed (version, updatedMs, published fields) when the public view moved enough. */
@@ -462,6 +505,7 @@ export function toHazardState(h: FusedHazard, nowMs: number, params: FusionParam
     lastReportTDetectMs: Math.round(h.lastReportTDetectMs),
     lastEventId: h.lastEventId,
     demo: h.demo,
+    reporterSids: Object.keys(h.members).sort().slice(0, 20),
   };
 }
 
@@ -493,6 +537,8 @@ export function applyReport(
   const seen = { ...state.seen, [report.eventId]: nowMs };
   if (report.tDetectMs > nowMs + params.maxFutureSkewS * 1000) return unchanged('FUTURE', { ...state, seen });
   if (nowMs - report.tDetectMs > params.maxReportAgeS * 1000) return unchanged('STALE', { ...state, seen });
+  const automatic = report.kind === 'STOPPED' || report.kind === 'HARD_BRAKE' || report.kind === 'SLOWDOWN';
+  if (automatic && report.eventConf < params.minEventConf) return unchanged('LOW_CONFIDENCE', { ...state, seen });
 
   const tMs = Math.min(report.tDetectMs, nowMs);
   const r = options.reliability ?? sourceReliability(report.src, params);
@@ -528,6 +574,8 @@ export function applyReport(
       lastEventId: report.eventId,
       demo: report.demo,
       clearedMs: null,
+      orphanSinceMs: null,
+      everConfirmed: false,
       evidence: {},
       members: {},
       tailTrack: [],
@@ -569,6 +617,7 @@ export function applyReport(
     demo: h.demo || report.demo,
   };
   if (report.kind !== 'MANUAL_FOG') h = reshape(h, tMs, nowMs, params);
+  h = trackOrphan(h, nowMs);
   h = evolve(h, nowMs, params, true);
   const { hazard } = commit(h, nowMs, params, true);
 
@@ -581,10 +630,12 @@ export function applyReport(
 /**
  * Fold clearing and support observations from the flow analyzer:
  * - `pass` at > passSpeedMps adds weightPass (once per vehicle per hazard);
- * - a member `sighting` faster than memberMovingSpeedMps adds weightReporterMoving (once per member)
- *   and removes it from head/tail;
- * - a member `sighting` slower than memberStoppedSpeedMps refreshes its STOPPED evidence time and
- *   position (a standing queue does not decay away while its vehicles stay stopped).
+ * - a member `sighting` faster than memberMovingSpeedMps, or further than memberLeaveRadiusM from
+ *   its report position, means the member left: weightReporterMoving (once per member), and it no
+ *   longer shapes head/tail. When no stopped member remains the hazard clears after orphanClearS;
+ * - a member `sighting` slower than memberStoppedSpeedMps within memberLeaveRadiusM refreshes the
+ *   time of its STOPPED evidence (a standing queue does not decay away while its vehicles stay
+ *   stopped). Sightings never move a member, head or tail.
  */
 export function applyPassing(
   state: FusionState,
@@ -612,9 +663,10 @@ export function applyPassing(
     for (const h of Object.values(hazards)) {
       if (h.status === 'CLEARED' || h.corridor !== o.corridor || h.cw !== o.cw) continue;
       const m = h.members[o.sid];
-      if (!m) continue;
-      if (o.speedMps > params.memberMovingSpeedMps) {
-        if (m.moving) continue;
+      // Telemetry from before the member's report says nothing about it since (e.g. pre-brake speed).
+      if (!m || m.moving || tMs < m.tMs) continue;
+      const left = o.speedMps > params.memberMovingSpeedMps || Math.abs(o.chainageM - m.chainageM) > params.memberLeaveRadiusM;
+      if (left) {
         const key = `moving|${o.sid}`;
         hazards[h.hazardId] = {
           ...h,
@@ -622,7 +674,7 @@ export function applyPassing(
           evidence: { ...h.evidence, [key]: { tMs, weight: params.weightReporterMoving } },
         };
         touched.add(h.hazardId);
-      } else if (o.speedMps < params.memberStoppedSpeedMps && m.stopped && !m.moving && tMs >= m.tMs) {
+      } else if (o.speedMps < params.memberStoppedSpeedMps && m.stopped) {
         const evidence: Record<string, Evidence> = { ...h.evidence };
         for (const kind of ['STOPPED', 'OPS'] as const) {
           const e = evidence[`${o.sid}|${kind}`];
@@ -631,7 +683,7 @@ export function applyPassing(
         hazards[h.hazardId] = {
           ...h,
           evidence,
-          members: { ...h.members, [o.sid]: { ...m, chainageM: o.chainageM, lat: o.lat, lon: o.lon, tMs } },
+          members: { ...h.members, [o.sid]: { ...m, tMs } },
         };
         touched.add(h.hazardId);
       }
@@ -643,6 +695,7 @@ export function applyPassing(
     const before = state.hazards[id];
     let h = hazards[id] as FusedHazard;
     h = reshape(h, nowMs, nowMs, params);
+    h = trackOrphan(h, nowMs);
     h = evolve(h, nowMs, params, false);
     const res = commit(h, nowMs, params, false);
     hazards[id] = res.hazard;

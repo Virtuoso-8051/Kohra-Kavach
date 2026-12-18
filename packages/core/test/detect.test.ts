@@ -12,6 +12,7 @@ import {
   SpeedKalman,
   StopDetector,
   WALKING_TEST_DETECT_OVERRIDES,
+  WALKING_PACE_MAX_MPS,
   angleBetweenDeg,
   buildHazardReport,
   detectParams,
@@ -419,6 +420,15 @@ describe('parameters', () => {
     expect(() => detectParams(DEMO_DETECT_OVERRIDES)).not.toThrow();
     expect(() => detectParams(WALKING_TEST_DETECT_OVERRIDES)).not.toThrow();
     expect(detectParams(DEMO_DETECT_OVERRIDES).stopArmSpeedMps).toBeLessThan(20 / 3.6);
+  });
+
+  it('Normal and Field stop detection need a real prior speed (walking never arms it); walking test is the only exception', () => {
+    for (const p of [detectParams(), detectParams(DEMO_DETECT_OVERRIDES)]) {
+      expect(p.stopArmSpeedMps).toBeGreaterThan(WALKING_PACE_MAX_MPS);
+      expect(p.stopArmSpeedFogMps).toBeGreaterThan(WALKING_PACE_MAX_MPS);
+      expect(p.stopArmMinDurationS).toBeGreaterThanOrEqual(3);
+    }
+    expect(detectParams(WALKING_TEST_DETECT_OVERRIDES).stopArmSpeedFogMps).toBeLessThan(WALKING_PACE_MAX_MPS);
   });
 });
 
