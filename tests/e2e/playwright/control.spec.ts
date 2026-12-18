@@ -1,18 +1,14 @@
-﻿import { expect, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
 /**
- * Control Room flows. The page is served at /control once the lead wires the route to
- * features/control/ControlRoomPage. `?mock=1` runs a scripted scenario (no backend, flagged
+ * Control Room flows. The page is served at /control (features/control/ControlRoomPage). `?mock=1` runs a scripted scenario (no backend, flagged
  * SIMULATED) and `style=blank` swaps the satellite tiles for a plain background so the pixels and
  * the timing are deterministic offline; without them the same flows run against the real backend.
  * The same script is reused to record the demo video (E2E_VIDEO=1).
- * Remove `test` below when the route is wired.
  */
 const URL = '/control?mock=1&style=blank';
 
 test.describe('control room', () => {
-  test(true, 'enable once /control renders ControlRoomPage');
-
   test('shows the corridor, KPIs and the connection state', async ({ page }) => {
     await page.goto(URL);
     await expect(page.getByTestId('control-page')).toHaveAttribute('data-corridor', 'patna-gaya');
