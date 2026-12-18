@@ -59,8 +59,7 @@ export function HazardCard({
           >
             {t(lang, 'drive.idle.liveMeta', {
               role: t(lang, `drive.role.${live.role}` as MsgId),
-              corridor:
-                live.corridor === 'auto' ? t(lang, 'drive.corridor.auto') : live.corridor,
+              corridor: live.corridor === 'auto' ? t(lang, 'drive.corridor.auto') : live.corridor,
             })}
           </p>
         )}

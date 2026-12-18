@@ -99,8 +99,14 @@ test('live mode on test-highway-b: pre-flight, telemetry, sync, recording export
     .toBeGreaterThanOrEqual(3);
   await expect(page.getByTestId('speed-value')).not.toHaveText('0');
 
+  await expect(page.getByTestId('drive-map')).toBeVisible();
+  await expect(page.getByTestId('fog-report')).toHaveCount(0);
+  // Sync lives in the recordings sheet, with its explanation.
+  await page.getByTestId('recordings-open').click();
+  await expect(page.getByTestId('recordings-sheet')).toContainText('Clapperboard');
   await page.getByTestId('sync').click();
   await expect(page.getByTestId('sync-flash')).toBeVisible();
+  await page.keyboard.press('Escape');
   await drive(context, page, 2);
   await page.getByTestId('drive-stop').click();
   await expect(page.getByTestId('drive-start')).toBeVisible();

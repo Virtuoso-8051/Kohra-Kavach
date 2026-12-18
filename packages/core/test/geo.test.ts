@@ -297,6 +297,27 @@ describe('MapMatcher', () => {
     m.reset();
     expect(m.smoothed()).toBeNull();
   });
+  it('REGRESSION (field walk 18 Dec): a phone that stops on the median side never flips to the opposite carriageway', () => {
+    // Walk nb with a reliable heading, then stand still for 60 s with the fixes sitting next to sb
+    // (pedestrian on the far shoulder) with random standstill headings at 0.1-0.35 m/s, as recorded.
+    const rng = mulberry32(3);
+    const nb = c.carriageways.find((x) => x.id === 'nb')!;
+    const m = new MapMatcher(c);
+    let t = 1_797_500_000_000;
+    for (let k = 0; k < 20; k++) {
+      const p = pointAtChainage(nb, 3000 + k * 1.2);
+      const q = destinationPoint(p.lat, p.lon, p.bearingDeg + 90, 18);
+      const r = m.update({ tMs: (t += 1000), lat: q.lat, lon: q.lon, speedMps: 1.2, headingDeg: (p.bearingDeg + (rng() - 0.5) * 30 + 360) % 360, accuracyM: 5 });
+      if (k >= 2) expect(r?.cw).toBe('nb');
+    }
+    const stop = pointAtChainage(nb, 3024);
+    const q = destinationPoint(stop.lat, stop.lon, stop.bearingDeg + 90, 22);
+    for (let k = 0; k < 60; k++) {
+      const j = destinationPoint(q.lat, q.lon, rng() * 360, rng() * 2);
+      const r = m.update({ tMs: (t += 1000), lat: j.lat, lon: j.lon, speedMps: 0.1 + rng() * 0.25, headingDeg: rng() * 360, accuracyM: 4 });
+      expect(r?.cw).toBe('nb');
+    }
+  });
   it('stopped (no heading) keeps the carriageway; a roadside fix 30 m off gets low confidence', () => {
     const m = new MapMatcher(c);
     const cw = c.carriageways[0]!;

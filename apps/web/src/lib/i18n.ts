@@ -80,6 +80,10 @@ const STRINGS = {
   'drive.prepareLive': { en: 'Check phone and start', hi: 'फ़ोन जाँचें और शुरू करें' },
   'drive.sync': { en: 'Sync', hi: 'सिंक' },
   'drive.recordings': { en: 'Recordings', hi: 'रिकॉर्डिंग' },
+  'drive.syncHelp': {
+    en: 'Clapperboard: flashes the screen and beeps while logging the exact time. Film it at the start of each take so the video can be lined up with the recorded drive.',
+    hi: 'क्लैपरबोर्ड: स्क्रीन चमकती है और बीप होती है, सटीक समय दर्ज होता है। हर टेक की शुरुआत में इसे फ़िल्म करें ताकि वीडियो रिकॉर्डिंग से मिलाया जा सके।',
+  },
   'drive.demoThresholds': { en: 'Demo thresholds', hi: 'डेमो सीमाएँ' },
   'drive.walkingTest': { en: 'Walking test', hi: 'पैदल परीक्षण' },
   'drive.stopDetected': {

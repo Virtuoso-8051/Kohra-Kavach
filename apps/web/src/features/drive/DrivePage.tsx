@@ -1,6 +1,5 @@
 import {
   Clapperboard,
-  CloudFog,
   HardDrive,
   Moon,
   Play,
@@ -11,14 +10,11 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { LangToggle } from '../../components/LangToggle';
 import { StatusChip } from '../../components/StatusChip';
 import { getDemoScenario } from '../../demo/demoFeed';
-import { bus } from '../../lib/events/bus';
-import { FOG_LABEL_EN } from '../../lib/fog';
-import { formatKm } from '../../lib/format';
 import { useDocumentTitle, useOnline, useRuntimeConfig, useWakeLock } from '../../lib/hooks';
 import { beep } from '../../lib/audio/beep';
 import { useRealtimeStore } from '../../lib/realtime';
@@ -31,7 +27,6 @@ import { LiveSheet } from './LiveSheet';
 import { LiveStrip } from './LiveStrip';
 import { Sheet } from './Sheet';
 import { t, useLangStore, type MsgId } from '../../lib/i18n';
-import { VOICE_CLIP } from '../../lib/audio/voiceLibrary';
 import { HazardCard } from './HazardCard';
 import { SpeedRing } from './SpeedRing';
 import { WhySheet } from './WhySheet';
@@ -48,6 +43,7 @@ import { useDrivePalette } from './useDrivePalette';
 import { useVoice } from './useVoice';
 
 const PALETTE_ICON = { auto: SunMoon, day: Sun, night: Moon } as const;
+const DriveMap = lazy(() => import('./DriveMap'));
 const TOAST_MS = 4500;
 
 /** Playback multiplier from ?speed= (tests and the demo video run the story faster). */
@@ -81,6 +77,8 @@ export function DrivePage() {
   const rtStatus = useRealtimeStore((s) => s.status);
   const transport = useLiveStore((s) => s.transport);
   const detect = useLiveStore((s) => s.detect);
+  const liveCorridor = useLiveStore((s) => s.corridor);
+  const livePos = useLiveStore((s) => s.stats?.position ?? null);
   const recBytes = useRecorderStore(
     (s) => s.sessions.find((x) => x.recordingId === s.activeId)?.bytes ?? null,
   );
@@ -161,16 +159,6 @@ export function DrivePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detect]);
 
-  const onFogReport = useCallback(() => {
-    const km = formatKm(frame?.chainageM ?? getDemoScenario().frames[0]!.chainageM);
-    setToast(t(lang, 'drive.fogReported', { km }));
-    voice.play([VOICE_CLIP.fogReported], 1);
-    bus.emit({
-      type: 'note',
-      tMs: Date.now(),
-      text: `dense fog reported at km ${km} (${isLive ? 'live' : 'demo'}, not sent)`,
-    });
-  }, [frame, lang, voice, isLive]);
   useEffect(() => {
     if (!toast) return;
     const id = window.setTimeout(() => setToast(null), TOAST_MS);
@@ -409,6 +397,31 @@ export function DrivePage() {
           {...(isLive ? { live: { role: settings.role, corridor: settings.corridor } } : {})}
         />
         {running && isLive && <LiveStrip lang={lang} />}
+        {running && isLive && liveCorridor && (
+          <Suspense fallback={null}>
+            <DriveMap
+              corridor={liveCorridor}
+              styleUrl={transport === 'loopback' ? null : (cfg?.mapStyleUrl ?? null)}
+              me={
+                gps.last
+                  ? { lat: gps.last.lat, lon: gps.last.lon, headingDeg: gps.last.headingDeg }
+                  : null
+              }
+              matched={
+                livePos
+                  ? {
+                      cw: livePos.cw,
+                      chainageM: frame?.chainageM ?? livePos.chainageM,
+                      bearingDeg: livePos.bearingDeg,
+                    }
+                  : null
+              }
+              tailChainageM={frame?.alert.hazard?.tailChainageM ?? null}
+              level={level}
+              speedMps={speedMps}
+            />
+          </Suspense>
+        )}
       </section>
       <section
         data-area="speed"
@@ -455,17 +468,6 @@ export function DrivePage() {
           </div>
         )}
         <div className="flex flex-col gap-2 landscape:flex-row">
-          {running && isLive && (
-            <button
-              type="button"
-              onClick={onSync}
-              data-testid="sync"
-              className="inline-flex min-h-12 flex-1 items-center justify-center gap-3 rounded-[4px] border border-d-border bg-d-surface text-[18px] font-semibold"
-            >
-              <Clapperboard className="size-6" aria-hidden />
-              {t(lang, 'drive.sync')}
-            </button>
-          )}
           {running ? (
             <button
               type="button"
@@ -491,15 +493,6 @@ export function DrivePage() {
                   : t(lang, 'drive.start')}
             </button>
           )}
-          <button
-            type="button"
-            onClick={onFogReport}
-            data-testid="fog-report"
-            className="inline-flex min-h-12 flex-1 items-center justify-center gap-3 rounded-[4px] border border-d-border bg-d-surface text-[18px] font-semibold"
-          >
-            <CloudFog className="size-6" aria-hidden />
-            {t(lang, 'drive.denseFog')}
-          </button>
         </div>
       </footer>
 
@@ -517,6 +510,19 @@ export function DrivePage() {
       )}
       {sheet === 'recordings' && (
         <Sheet title={t(lang, 'drive.recordings')} onClose={closeSheet} testId="recordings-sheet">
+          <div className="mb-4 rounded-[4px] border border-d-border bg-d-surface p-3">
+            <button
+              type="button"
+              onClick={onSync}
+              disabled={!(running && isLive)}
+              data-testid="sync"
+              className="inline-flex min-h-12 w-full items-center justify-center gap-3 rounded-[4px] border-2 border-d-text bg-d-bg text-[18px] font-semibold disabled:opacity-45"
+            >
+              <Clapperboard className="size-6" aria-hidden />
+              {t(lang, 'drive.sync')}
+            </button>
+            <p className="mt-2 text-[14px] text-d-muted">{t(lang, 'drive.syncHelp')}</p>
+          </div>
           <RecordingsPanel />
         </Sheet>
       )}

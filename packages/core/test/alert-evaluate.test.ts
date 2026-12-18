@@ -145,3 +145,17 @@ describe('AlertStateMachine', () => {
     expect(sm2.update(evalAt(270), 1000).cues).toEqual([]);
   });
 });
+
+describe('walking-test alert overrides (labelled demo)', () => {
+  it('a follower walking at 0.8 m/s gets WARNING inside ~50 m and CRITICAL inside ~16 m', async () => {
+    const { WALKING_TEST_ALERT_OVERRIDES, alertParams: ap, evaluateHazardsAhead: ev } = await import('../src/alert/index.js');
+    const p = ap(WALKING_TEST_ALERT_OVERRIDES);
+    const hz = (tail: number) => [{ hazardId: 'hz-walk-1', cw: 'sb', status: 'CANDIDATE' as const, tailChainageM: tail, headChainageM: tail, tailSpeedMps: 0 }];
+    const me = { cw: 'sb', chainageM: 100, speedMps: 0.8 };
+    expect(ev(me, hz(200), null, p).level).toBe('ADVISORY');
+    expect(ev(me, hz(140), null, p).level).toBe('WARNING');
+    expect(ev(me, hz(110), null, p).level).toBe('CRITICAL');
+    // The registry (car) values give only the silent ADVISORY at this pace.
+    expect(ev(me, hz(110), null, ap()).level).toBe('ADVISORY');
+  });
+});

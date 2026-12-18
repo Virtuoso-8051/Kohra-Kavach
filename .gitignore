@@ -33,3 +33,7 @@ Thumbs.db
 *.log
 tmp/
 .cache/
+
+# private field recordings (real GPS tracks)
+apps/web/test/fixtures/field-*/
+apps/web/test/fieldReplay.test.ts

@@ -9,7 +9,7 @@ export interface LiveSettings {
   corridor: string;
   mode: LiveMode;
   role: Extract<RecordingRole, 'LEAD' | 'FOLLOWER'>;
-  /** 'auto' = map matching decides the carriageway; else a carriageway id of the corridor. */
+  /** Always 'auto' (map matching decides the carriageway); kept for the pipeline's test hook. */
   cw: string;
 }
 
@@ -35,7 +35,9 @@ function read(): LiveSettings {
           : 'auto',
       mode: v.mode === 'WALKING' || v.mode === 'NORMAL' ? v.mode : 'FIELD',
       role: v.role === 'LEAD' ? 'LEAD' : 'FOLLOWER',
-      cw: typeof v.cw === 'string' && /^[a-z0-9-]{1,16}$/.test(v.cw) ? v.cw : 'auto',
+      // The manual direction choice was removed after the 18 Dec field walk (a stale "sb" choice
+      // projected a phone walking north onto the wrong carriageway): always automatic.
+      cw: 'auto',
     };
   } catch {
     return DEFAULTS;
