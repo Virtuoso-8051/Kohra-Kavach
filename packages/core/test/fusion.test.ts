@@ -302,20 +302,32 @@ describe('fusion: clearing and status transitions', () => {
   it('a member still seen stopped refreshes its evidence (a standing queue does not decay away)', () => {
     const s = fold([rep('STOPPED', 10_000, T0)]);
     const stillStopped: FusionObservation = {
-      type: 'sighting', sid: 'sid_aaaa01', corridor: 'yamuna-exp', cw: 'sb', chainageM: 10_002, lat: 27.5, lon: 77.6, speedMps: 0.2, tMs: T0 + 240_000,
+      type: 'sighting', sid: 'sid_aaaa01', corridor: 'yamuna-exp', cw: 'sb', chainageM: 10_002, lat: 27.5, lon: 77.6, speedMps: 0.2, tMs: T0 + 60_000,
     };
-    const r = applyPassing(s, [stillStopped], T0 + 240_000);
-    expect(logOddsAt(only(r.state).evidence, T0 + 240_000)).toBeCloseTo(1.05, 9);
-    expect(only(tick(r.state, T0 + 300_000).state).status).toBe('CANDIDATE');
-    expect(only(tick(s, T0 + 300_000).state).status).toBe('CLEARED');
+    const r = applyPassing(s, [stillStopped], T0 + 60_000);
+    expect(logOddsAt(only(r.state).evidence, T0 + 60_000)).toBeCloseTo(1.05, 9);
+    // Single-reporter CANDIDATE decays with tau 60 s: refreshed -> 1.05 e^-1 = 0.386 at 120 s; not -> 0.142 < 0.25.
+    expect(only(tick(r.state, T0 + 120_000).state).status).toBe('CANDIDATE');
+    expect(only(tick(s, T0 + 120_000).state).status).toBe('CLEARED');
+    // The refresh never moves the member, head or tail.
+    expect(only(r.state).headChainageM).toBe(10_000);
+    expect(only(r.state).members['sid_aaaa01']?.chainageM).toBe(10_000);
   });
 
-  it('decays without support: one STOPPED report clears between 258 s and 259 s (180 ln 4.2 = 258.3 s)', () => {
+  it('single-reporter CANDIDATE decays with tau 60 s: clears between 86 s and 87 s (60 ln 4.2 = 86.1 s)', () => {
     const s = fold([rep('STOPPED', 10_000, T0)]);
-    expect(only(tick(s, T0 + 258_000).state).status).toBe('CANDIDATE');
-    const r = tick(s, T0 + 259_000);
+    expect(only(tick(s, T0 + 86_000).state).status).toBe('CANDIDATE');
+    const r = tick(s, T0 + 87_000);
     expect(only(r.state).status).toBe('CLEARED');
     expect(r.changed.map((h) => h.status)).toEqual(['CLEARED']);
+    expect(r.changed[0]?.confidence).toBeCloseTo(sigmoid(1.05 * Math.exp(-87 / 60)), 9);
+  });
+
+  it('a CANDIDATE with two reporters keeps tau 180 s: two SLOWDOWNs (0.84) clear between 218 s and 219 s (180 ln 3.36 = 218.1 s)', () => {
+    const s = fold([rep('SLOWDOWN', 10_000, T0), rep('SLOWDOWN', 10_020, T0, { sid: 'sid_bbbb02' })]);
+    expect(only(s).status).toBe('CANDIDATE');
+    expect(only(tick(s, T0 + 217_900).state).status).toBe('CANDIDATE');
+    expect(only(tick(s, T0 + 219_000).state).status).toBe('CLEARED');
   });
 
   it('CONFIRMED decays to CLEARING below p 0.6 (L 0.405) before support runs out', () => {
@@ -352,6 +364,81 @@ describe('fusion: clearing and status transitions', () => {
     expect(again.outcome).toBe('NEW');
     expect(again.state.hazards['hz_000001']?.status).toBe('CLEARED');
     expect(again.changed[0]?.expiresMs).toBe(T0 + 261_000 + 1_200_000);
+  });
+});
+
+describe('fusion: field-test regressions (18 Dec, two phones walking NH-22)', () => {
+  const see = (sid: string, chainageM: number, speedMps: number, tMs: number): FusionObservation => ({
+    type: 'sighting', sid, corridor: 'yamuna-exp', cw: 'sb', chainageM, lat: 27.5, lon: 77.6, speedMps, tMs,
+  });
+  const twoStopped = () => fold([rep('STOPPED', 317, T0), rep('STOPPED', 330, T0, { sid: 'sid_bbbb02' })]);
+
+  it('members walking on at 1.5 m/s never drag head or tail forward; they leave beyond 30 m and the hazard clears 60 s later', () => {
+    let s = twoStopped();
+    expect(only(s).status).toBe('CONFIRMED');
+    let leftAt = 0;
+    for (let i = 1; i <= 40; i++) {
+      const t = T0 + i * 2000;
+      const r = applyPassing(s, [see('sid_aaaa01', 317 + 1.5 * 2 * i, 1.5, t), see('sid_bbbb02', 330 + 1.5 * 2 * i, 1.5, t)], t);
+      s = tick(r.state, t).state;
+      const h = s.hazards['hz_000001']!;
+      expect(h.headChainageM).toBeLessThanOrEqual(330);
+      expect(h.tailChainageM).toBeGreaterThanOrEqual(317);
+      if (!leftAt && h.members['sid_aaaa01']?.moving && h.members['sid_bbbb02']?.moving) leftAt = t;
+    }
+    // 30 m at 3 m per step: both have left by step 11 (33 m from their stop points).
+    expect(leftAt).toBe(T0 + 22_000);
+    expect(s.hazards['hz_000001']?.orphanSinceMs).toBe(T0 + 22_000);
+    expect(tick(s, T0 + 81_999).state.hazards['hz_000001']?.status).not.toBe('CLEARED');
+    expect(tick(s, T0 + 82_000).state.hazards['hz_000001']?.status).toBe('CLEARED');
+  });
+
+  it('a member faster than 2 m/s leaves even inside the 30 m radius', () => {
+    const r = applyPassing(twoStopped(), [see('sid_aaaa01', 320, 2.5, T0 + 3000)], T0 + 3000);
+    const h = only(r.state);
+    expect(h.members['sid_aaaa01']?.moving).toBe(true);
+    expect(h.tailChainageM).toBe(330);
+    expect(h.orphanSinceMs ?? null).toBeNull(); // sid_bbbb02 is still stopped
+  });
+
+  it('telemetry older than the member report is ignored (pre-brake speed is not "moving again")', () => {
+    const s = fold([rep('STOPPED', 317, T0)]);
+    const r = applyPassing(s, [see('sid_aaaa01', 250, 20, T0 - 5000)], T0 + 1000);
+    expect(only(r.state).members['sid_aaaa01']?.moving).toBe(false);
+    expect(r.changed).toEqual([]);
+  });
+
+  it('a new STOPPED report from another vehicle cancels the orphan clock', () => {
+    let s = applyPassing(fold([rep('STOPPED', 317, T0)]), [see('sid_aaaa01', 400, 1.5, T0 + 10_000)], T0 + 10_000).state;
+    expect(only(s).orphanSinceMs).toBe(T0 + 10_000);
+    s = applyReport(s, rep('STOPPED', 320, T0 + 30_000, { sid: 'sid_cccc03' }), T0 + 30_000, P, sequentialIdFactory('hz', 5)).state;
+    expect(only(s).orphanSinceMs).toBeNull();
+    expect(only(tick(s, T0 + 75_000).state).status).not.toBe('CLEARED');
+  });
+
+  it('ignores automatic reports with eventConf < 0.15; human reports (OPS, MANUAL_FOG) are exempt', () => {
+    const low = applyReport(emptyFusionState(), rep('STOPPED', 317, T0, { eventConf: 0.149 }), T0, P, sequentialIdFactory());
+    expect(low.outcome).toBe('LOW_CONFIDENCE');
+    expect(Object.keys(low.state.hazards)).toHaveLength(0);
+    expect(applyReport(low.state, rep('STOPPED', 317, T0, { eventConf: 0.15 }), T0, P, sequentialIdFactory()).outcome).toBe('NEW');
+    expect(applyReport(emptyFusionState(), rep('OPS', 317, T0, { src: 'ops', eventConf: 0 }), T0, P, sequentialIdFactory()).outcome).toBe('NEW');
+    const s = fold([rep('STOPPED', 317, T0)]);
+    expect(applyReport(s, rep('MANUAL_FOG', 320, T0, { sid: 'sid_bbbb02', eventConf: 0 }), T0, P, sequentialIdFactory('hz', 5)).outcome).toBe('JOINED');
+  });
+
+  it('publishes reporterSids (sorted, members only, max 20) in changed snapshots and band messages', () => {
+    const s = fold([rep('STOPPED', 317, T0, { sid: 'sid_zzzz09' }), rep('STOPPED', 330, T0), rep('MANUAL_FOG', 325, T0, { sid: 'sid_fog001' })]);
+    const band = toHazardBands(s, 'yamuna-exp', 'sb', T0)[0]!;
+    expect(band.hazards[0]?.reporterSids).toEqual(['sid_aaaa01', 'sid_zzzz09']);
+    expect(HazardBand.safeParse(band).success).toBe(true);
+    let big = emptyFusionState();
+    for (let i = 0; i < 25; i++) big = applyReport(big, rep('STOPPED', 317 + i, T0, { sid: `sid_m${String(i).padStart(5, '0')}` }), T0, P, sequentialIdFactory()).state;
+    const h = toHazardBands(big, 'yamuna-exp', 'sb', T0)[0]!.hazards[0]!;
+    expect(h.reporterSids).toHaveLength(20);
+    expect(HazardState.safeParse(h).success).toBe(true);
+    // Older snapshots without the field stay valid (backward compatible).
+    const { reporterSids: _drop, ...legacy } = h;
+    expect(HazardState.safeParse(legacy).success).toBe(true);
   });
 });
 

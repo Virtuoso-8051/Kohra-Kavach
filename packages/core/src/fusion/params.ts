@@ -199,11 +199,48 @@ export const FUSION_PARAMS = defineParams('fusion', {
     provenance: { kind: 'ENGINEERING', ref: DESIGN, note: 'Plan §6.4. Counted once per member.' },
   },
   memberMovingSpeedMps: {
-    value: 5,
+    value: 2,
     unit: 'm/s',
-    description: 'A member seen faster than this is "moving again".',
-    range: [1, 30],
-    provenance: { kind: 'ENGINEERING', ref: DESIGN, note: '18 km/h: clearly driving, above creep speed inside a queue.' },
+    description: 'A member seen faster than this has left the hazard ("moving again").',
+    range: [0.5, 30],
+    provenance: {
+      kind: 'ENGINEERING',
+      ref: DESIGN,
+      note: '7 km/h: above GPS jitter at standstill (0.1-0.5 m/s) and the stop threshold (1 m/s). MEASURED on the 18 Dec field walk: with 5 m/s, walking reporters (1.3-1.7 m/s) never left and the hazard stayed CONFIRMED for 9 min.',
+    },
+  },
+  memberLeaveRadiusM: {
+    value: 30,
+    unit: 'm',
+    description: 'A member seen further than this from its own stop point has left the hazard, whatever its speed.',
+    range: [5, 500],
+    provenance: {
+      kind: 'ENGINEERING',
+      ref: DESIGN,
+      note: 'Three times the phone GPS error (5-10 m); a vehicle that rolled 30 m is no longer where it reported. Catches slow walking/creeping that never crosses memberMovingSpeedMps.',
+    },
+  },
+  orphanClearS: {
+    value: 60,
+    unit: 's',
+    description: 'Once a member has left and no stopped member remains, the hazard is CLEARED after this long.',
+    range: [0, 1200],
+    provenance: {
+      kind: 'ENGINEERING',
+      ref: DESIGN,
+      note: 'Nobody is known to be stopped there any more; 60 s leaves time for a late STOPPED report from another vehicle to keep it open.',
+    },
+  },
+  candidateTauS: {
+    value: 60,
+    unit: 's',
+    description: 'Decay time constant for a CANDIDATE with a single reporter (CONFIRMED and multi-reporter hazards use decayTauS).',
+    range: [10, 3600],
+    provenance: {
+      kind: 'ENGINEERING',
+      ref: DESIGN,
+      note: 'An unconfirmed single report should not outlive its context: one STOPPED report now clears after 60 s x ln 4.2 = 86 s instead of 258 s. MEASURED need: on 18 Dec a single-report CANDIDATE from one take lingered ~5 min into the next. A reporter still seen stopped refreshes it.',
+    },
   },
   memberStoppedSpeedMps: {
     value: 1,
@@ -267,6 +304,17 @@ export const FUSION_PARAMS = defineParams('fusion', {
     description: 'tick() reports a hazard as changed when its confidence moved by at least this since the last change.',
     range: [0, 1],
     provenance: { kind: 'ENGINEERING', ref: DESIGN, note: 'Avoids republishing every band on every tick for tiny decay steps.' },
+  },
+  minEventConf: {
+    value: 0.15,
+    unit: '1',
+    description: 'Automatic reports (STOPPED, HARD_BRAKE, SLOWDOWN) with eventConf below this are ignored.',
+    range: [0, 1],
+    provenance: {
+      kind: 'ENGINEERING',
+      ref: DESIGN,
+      note: 'Rejects near-random detections (no speed drop, no braking) while keeping labelled walking-test reports (eventConf 0.17-0.28 on 18 Dec). OPS and MANUAL_FOG are human reports and exempt.',
+    },
   },
   maxReportsPerMinute: {
     value: 30,

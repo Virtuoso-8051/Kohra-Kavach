@@ -313,9 +313,13 @@ export const DEMO_DETECT_OVERRIDES = Object.freeze({
   cusumThresholdMps: 0.5,
   brakeMinPeakDecelMps2: 2.5,
   stopArmSpeedMps: 4,
-  stopArmSpeedFogMps: 2,
+  // 3 m/s (11 km/h), not 2: a brisk walker (up to ~2 m/s) must never arm a stop report in FIELD mode.
+  stopArmSpeedFogMps: 3,
   stopMinDurationS: 3,
 } satisfies NonNullable<DetectOverrides>);
+
+/** Fastest walking pace (m/s): Normal and Field stop arming must stay above it (real prior speed). */
+export const WALKING_PACE_MAX_MPS = 2;
 
 /**
  * WALKING TEST (plan M3, labelled demo): two people walking on the filming road; the leader stops

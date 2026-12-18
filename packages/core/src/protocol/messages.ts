@@ -148,6 +148,8 @@ export const HazardState = z
     lastReportTDetectMs: EpochMs,
     lastEventId: z.uuid(),
     demo: z.boolean(),
+    /** Session ids of the vehicles that reported this hazard, so a phone can ignore hazards it is part of. */
+    reporterSids: z.array(SessionId).max(20).optional(),
   })
   .refine((h) => h.tailChainageM <= h.headChainageM, {
     message: 'tailChainageM must be <= headChainageM',
