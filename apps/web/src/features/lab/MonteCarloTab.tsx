@@ -24,13 +24,14 @@ import { usePrefersReducedMotion, useRuntimeConfig } from '../../lib/hooks';
 import {
   buildChart,
   buildReductionTable,
+  headlineStat,
   errKey,
   formatPercentChange,
   meanKey,
   totalRuns,
 } from './chartData';
 import { LOCAL_GRID } from './localMonteCarlo';
-import { getResult, getRunStatus, startMonteCarlo } from './mcApi';
+import { getResult, getRunStatus, parseResult, startMonteCarlo } from './mcApi';
 import type { McWorkerResponse } from './mc.worker';
 
 const SERIES_COLORS = ['#0e76ff', '#0b0f14', '#f08c00', '#16a34a', '#e5484d', '#8a94a3'];
@@ -44,9 +45,11 @@ interface Shown {
   readonly source: Source;
   readonly aggregate: MonteCarloAggregate;
   readonly runs: number;
+  readonly runId?: string;
 }
 
 type LocalState =
+  | { status: 'idle' }
   | { status: 'running'; done: number; total: number }
   | { status: 'ready' }
   | { status: 'error'; message: string };
@@ -74,10 +77,12 @@ function readCache(): Shown | null {
   }
 }
 
-function useLocalMonteCarlo(): { state: LocalState; result: Shown | null } {
-  const [state, setState] = useState<LocalState>({ status: 'running', done: 0, total: 0 });
+function useLocalMonteCarlo(enabled: boolean): { state: LocalState; result: Shown | null } {
+  const [state, setState] = useState<LocalState>({ status: 'idle' });
   const [result, setResult] = useState<Shown | null>(null);
   useEffect(() => {
+    if (!enabled) return;
+    setState({ status: 'running', done: 0, total: 0 });
     const cached = readCache();
     if (cached) {
       setResult(cached);
@@ -115,14 +120,34 @@ function useLocalMonteCarlo(): { state: LocalState; result: Shown | null } {
       worker.postMessage({ type: 'cancel' });
       worker.terminate();
     };
-  }, []);
+  }, [enabled]);
   return { state, result };
 }
 
 export function MonteCarloTab() {
   const cfg = useRuntimeConfig();
   const reduce = usePrefersReducedMotion();
-  const local = useLocalMonteCarlo();
+  const [useBrowser, setUseBrowser] = useState(false);
+  const local = useLocalMonteCarlo(useBrowser);
+  const [bundled, setBundled] = useState<Shown | null>(null);
+  useEffect(() => {
+    let live = true;
+    // The real 16,800-run AWS result (run mc-202612181039-3effa0ce), shipped with the app.
+    void import('./data/aws-monte-carlo.json').then((m) => {
+      const doc = parseResult(m.default);
+      if (live && doc) {
+        setBundled({
+          source: 'aws',
+          aggregate: doc.aggregate,
+          runs: doc.totalRuns ?? totalRuns(doc.aggregate.configs),
+          runId: (m.default as { runId?: string }).runId ?? 'mc-202612181039-3effa0ce',
+        });
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
   const [remote, setRemote] = useState<RemoteState>({ status: 'idle' });
   const [remoteResult, setRemoteResult] = useState<Shown | null>(null);
   const [demoKey, setDemoKey] = useState(() => {
@@ -196,7 +221,7 @@ export function MonteCarloTab() {
     setRemote({ status: 'done' });
   }, [apiBase, demoKey]);
 
-  const shown: Shown | null = remoteResult ?? local.result;
+  const shown: Shown | null = remoteResult ?? (useBrowser ? local.result : bundled);
   const [density, setDensity] = useState<number | undefined>(undefined);
   const chart = useMemo(
     () => (shown ? buildChart(shown.aggregate, density) : null),
@@ -204,6 +229,11 @@ export function MonteCarloTab() {
   );
   const table = useMemo(
     () => (shown && chart ? buildReductionTable(shown.aggregate, chart.density) : []),
+    [shown, chart],
+  );
+
+  const stat = useMemo(
+    () => (shown ? headlineStat(shown.aggregate, chart?.density ?? 20) : null),
     [shown, chart],
   );
 
@@ -216,10 +246,7 @@ export function MonteCarloTab() {
 
   return (
     <div data-testid="mc-tab" className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
-      <section
-        aria-label="Impact curves"
-        className="rounded-[6px] border border-mist-200 bg-white p-4 shadow-card sm:p-5"
-      >
+      <section aria-label="Impact curves" className="glass rounded-[16px] p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="label-caps text-ink-600">Impact curve</p>
@@ -242,11 +269,13 @@ export function MonteCarloTab() {
           )}
           {shown
             ? shown.source === 'aws'
-              ? `${shown.runs.toLocaleString('en-IN')} simulations on AWS (Step Functions Distributed Map)`
+              ? `${shown.runs.toLocaleString('en-IN')} simulated pile-ups on AWS Step Functions${shown.runId ? ` (run ${shown.runId})` : ''}`
               : `Computed in your browser: ${shown.runs} simulations (${LOCAL_GRID.adoption.length} adoption levels × ${LOCAL_GRID.visibilityM.length} visibilities × ${LOCAL_GRID.seedsPerConfig} seeds)`
             : local.state.status === 'error'
               ? 'Could not compute the chart.'
-              : 'Computing in your browser'}
+              : useBrowser
+                ? 'Computing in your browser'
+                : 'Loading the AWS result'}
         </p>
 
         {local.state.status === 'running' && !shown && (
@@ -272,6 +301,20 @@ export function MonteCarloTab() {
           </p>
         )}
 
+        {chart && shown && stat && (
+          <p
+            data-testid="mc-headline"
+            className="mt-4 rounded-[12px] bg-white/60 px-4 py-3 text-[15px] text-ink-900"
+          >
+            At <strong>{stat.visibilityM} m</strong> visibility and {stat.density} vehicles per km
+            per lane, collisions per run fall from{' '}
+            <strong className="tabular text-critical-strong">{stat.from.toFixed(1)}</strong> (
+            {stat.fromCi[0].toFixed(1)} to {stat.fromCi[1].toFixed(1)}) with no Kavach to{' '}
+            <strong className="tabular text-safe-strong">{stat.to.toFixed(2)}</strong> (
+            {stat.toCi[0].toFixed(2)} to {stat.toCi[1].toFixed(2)}) when every vehicle runs it,{' '}
+            <strong>{formatPercentChange(stat.relativeChange)}</strong>. 95% confidence intervals.
+          </p>
+        )}
         {chart && shown && (
           <>
             <div
@@ -351,7 +394,7 @@ export function MonteCarloTab() {
                     data-testid="mc-density"
                     value={chart.density}
                     onChange={(e) => setDensity(Number(e.currentTarget.value))}
-                    className="min-h-9 rounded-[2px] border border-mist-300 bg-white px-2 text-ink-900"
+                    className="min-h-9 rounded-[10px] border border-ink-900/20 bg-white/70 px-2 text-ink-900"
                   >
                     {chart.densities.map((d) => (
                       <option key={d} value={d}>
@@ -420,13 +463,41 @@ export function MonteCarloTab() {
         )}
       </section>
 
-      <aside
-        aria-label="Run on AWS"
-        className="h-fit rounded-[6px] border border-mist-200 bg-white p-4 shadow-card sm:p-5"
-      >
-        <p className="label-caps text-ink-600">Scale it up</p>
+      <aside aria-label="Run on AWS" className="h-fit glass rounded-[16px] p-4 sm:p-5">
+        <p className="label-caps text-ink-600">Data source</p>
+        <div
+          role="radiogroup"
+          aria-label="Data source"
+          className="mt-2 flex overflow-hidden rounded-[10px] border border-ink-900/70 bg-white/60"
+        >
+          {(
+            [
+              [false, 'AWS, 16,800 runs'],
+              [true, 'Your browser, 160 runs'],
+            ] as const
+          ).map(([browser, label]) => (
+            <button
+              key={label}
+              type="button"
+              role="radio"
+              aria-checked={useBrowser === browser}
+              data-testid={browser ? 'mc-source-browser' : 'mc-source-aws'}
+              onClick={() => {
+                setRemoteResult(null);
+                setUseBrowser(browser);
+              }}
+              className={cn(
+                'min-h-11 flex-1 px-2 text-[13.5px] font-medium transition-colors',
+                useBrowser === browser ? 'bg-ink-900 text-white' : 'text-ink-900 hover:bg-white/80',
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="label-caps mt-5 text-ink-600">Scale it up</p>
         <h2 className="mt-1 text-[20px] font-medium tracking-tight text-ink-900">
-          Run 16,800 crashes on AWS
+          Run it again on AWS
         </h2>
         <p className="mt-2 text-[14px] leading-relaxed text-ink-600">
           7 adoption levels × 4 visibilities × 3 densities × 200 seeds, fanned out by a Step
@@ -441,7 +512,7 @@ export function MonteCarloTab() {
             data-testid="mc-demo-key"
             value={demoKey}
             onChange={(e) => setDemoKey(e.currentTarget.value)}
-            className="mt-1 min-h-11 w-full rounded-[2px] border border-mist-300 bg-white px-3 text-[15px] text-ink-900"
+            className="mt-1 min-h-11 w-full rounded-[10px] border border-ink-900/20 bg-white/70 px-3 text-[15px] text-ink-900"
           />
         </label>
         <button
@@ -490,7 +561,7 @@ export function MonteCarloTab() {
             data-testid="mc-aws-unavailable"
             className="mt-3 rounded-[2px] border border-warning/40 bg-warning/10 p-3 text-[13px] text-ink-900"
           >
-            {remote.message} Showing the in-browser result instead.
+            {remote.message} Showing the {useBrowser ? 'in-browser' : 'saved AWS'} result instead.
           </p>
         )}
         {remote.status === 'done' && (

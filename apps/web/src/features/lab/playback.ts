@@ -22,7 +22,7 @@ export function frameAt(
 export class Playback {
   timeS = 0;
   durationS = 0;
-  rate: PlaybackRate = 2;
+  rate: number = 2;
   playing = false;
   private listeners = new Set<Listener>();
   private raf = 0;
@@ -89,7 +89,7 @@ export class Playback {
     this.emit();
   }
 
-  setRate(rate: PlaybackRate): void {
+  setRate(rate: number): void {
     this.rate = rate;
     this.emit();
   }

@@ -9,9 +9,14 @@ import { Canvas, useThree } from '@react-three/fiber';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   AdditiveBlending,
+  BufferAttribute,
+  BufferGeometry,
   CanvasTexture,
   Color,
+  ConeGeometry,
   DoubleSide,
+  type FogExp2,
+  type Points,
   type Group,
   type InstancedMesh,
   Matrix4,
@@ -21,14 +26,32 @@ import {
 } from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { fogDensityFor } from '../koschmieder';
+import { storyCameraAt, storyFogFactor } from '../story';
+import {
+  FLY_IN_S,
+  chasePose,
+  cinematicOrbitPose,
+  flyInPose,
+  overheadPose,
+  type CameraPreset,
+  type Pose,
+} from './camera';
+import { createParticleBuffers, fillBursts, MAX_DUST, MAX_SPARKS } from './effects';
 import { frameAt, type Playback } from '../playback';
 import { FRAME_DT_S, type SideRecording } from '../protocol';
 import { installExponentialFog } from './fogShader';
-import { LANE_W, VEHICLE_CLASSES, type FleetMeshes, updateFleet } from './fleet';
+import {
+  LANE_W,
+  PART_CAPACITY,
+  VEHICLE_CLASSES,
+  laneZ,
+  updateFleet,
+  type FleetMeshes,
+} from './fleet';
 
 installExponentialFog();
 
-export type CameraMode = 'chase' | 'orbit';
+export type CameraMode = CameraPreset;
 
 /** Fog and sky colour: a bright winter-morning haze (matches the site's fog layer). */
 const HAZE = '#d3dae2';
@@ -36,10 +59,6 @@ const HAZE = '#d3dae2';
 const WAVE_SPEED_MPS = 90;
 const WAVE_MAX_M = 700;
 const CHASE_HEIGHT_M = 6.2;
-/** The chase camera sits closer in thicker fog, so the vehicles ahead are still just visible. */
-function chaseBackM(displayVisibilityM: number): number {
-  return Math.min(40, Math.max(14, displayVisibilityM * 0.55));
-}
 
 interface SceneProps {
   recording: SideRecording;
@@ -47,6 +66,8 @@ interface SceneProps {
   visibilityM: number;
   reveal: boolean;
   cameraMode: CameraMode;
+  /** The scripted story drives the camera and the fog thickness from the playback time. */
+  story: boolean;
   showWave: boolean;
   onFrame?: (focusX: number) => void;
 }
@@ -152,29 +173,69 @@ function useWaveTexture(): CanvasTexture | null {
   return tex;
 }
 
+const HAZE_RGB = { r: 0.83, g: 0.855, b: 0.886 };
+
+function usePoints(count: number): {
+  geometry: BufferGeometry;
+  pos: Float32Array;
+  col: Float32Array;
+} {
+  const g = useMemo(() => {
+    const pos = new Float32Array(count * 3);
+    const col = new Float32Array(count * 3);
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(pos, 3));
+    geometry.setAttribute('color', new BufferAttribute(col, 3));
+    geometry.setDrawRange(0, 0);
+    geometry.boundingSphere = null;
+    return { geometry, pos, col };
+  }, [count]);
+  useEffect(() => () => g.geometry.dispose(), [g]);
+  return g;
+}
+
 function SceneContents({
   recording,
   playback,
   visibilityM,
   reveal,
   cameraMode,
+  story,
   showWave,
   onFrame,
 }: SceneProps) {
   const invalidate = useThree((s) => s.invalidate);
   const camera = useThree((s) => s.camera);
+  const scene = useThree((s) => s.scene);
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const lastFocus = useRef<number | null>(null);
 
   const bodyRefs = useRef<Partial<Record<(typeof VEHICLE_CLASSES)[number], InstancedMesh>>>({});
   const cabins = useRef<InstancedMesh>(null);
+  const wheels = useRef<InstancedMesh>(null);
   const lights = useRef<InstancedMesh>(null);
+  const headlights = useRef<InstancedMesh>(null);
   const glow = useRef<InstancedMesh>(null);
+  const cones = useRef<InstancedMesh>(null);
+  const hazards = useRef<InstancedMesh>(null);
   const shields = useRef<InstancedMesh>(null);
   const waveBand = useRef<Mesh>(null);
   const waveZone = useRef<Mesh>(null);
   const waveGroup = useRef<Group>(null);
+  const sparksRef = useRef<Points>(null);
+  const dustRef = useRef<Points>(null);
   const waveTex = useWaveTexture();
+  const bursts = useMemo(() => createParticleBuffers(), []);
+  const sparks = usePoints(MAX_SPARKS);
+  const dust = usePoints(MAX_DUST);
+  const coneGeometry = useMemo(() => {
+    // Apex at the origin, opening along +x.
+    const g = new ConeGeometry(1, 1, 14, 1, true);
+    g.rotateZ(Math.PI / 2);
+    g.translate(0.5, 0, 0);
+    return g;
+  }, []);
+  useEffect(() => () => coneGeometry.dispose(), [coneGeometry]);
 
   const n = recording.vehicleCount;
   const width = recording.lanes * LANE_W;
@@ -182,25 +243,49 @@ function SceneContents({
 
   const draw = useCallback(() => {
     const bodies = bodyRefs.current;
-    if (!cabins.current || !lights.current || !glow.current || !shields.current) return;
-    if (!VEHICLE_CLASSES.every((c) => bodies[c])) return;
-    const meshes = {
+    const parts = [cabins, wheels, lights, headlights, glow, cones, hazards, shields].map(
+      (r) => r.current,
+    );
+    if (parts.some((p) => !p) || !VEHICLE_CLASSES.every((c) => bodies[c])) return;
+    const [cb, wh, lt, hl, gl, cn, hz, sh] = parts as InstancedMesh[];
+    const meshes: FleetMeshes = {
       bodies: bodies as FleetMeshes['bodies'],
-      cabins: cabins.current,
-      lights: lights.current,
-      glow: glow.current,
-      shields: shields.current,
-    } satisfies FleetMeshes;
+      cabins: cb!,
+      wheels: wh!,
+      lights: lt!,
+      headlights: hl!,
+      glow: gl!,
+      cones: cn!,
+      hazards: hz!,
+      shields: sh!,
+    };
     const t = playback.timeS;
     const focus = updateFleet(recording, t, meshes);
 
+    // Fog: physically exact unless the Reveal aid or the story's opening thins it.
+    const factor = (reveal ? 3 : 1) * (story ? storyFogFactor(t) : 1);
+    const preset = story ? storyCameraAt(t) : null;
+    const mode: CameraPreset | 'cinematic' = preset ? preset.preset : cameraMode;
+    const displayFactor = mode === 'overhead' ? Math.max(factor, 4) : factor;
+    const fog = scene.fog as FogExp2 | null;
+    if (fog) fog.density = fogDensityFor(visibilityM, displayFactor);
+    const displayV = visibilityM * displayFactor;
+
     // Camera.
-    if (cameraMode === 'chase') {
-      const back = chaseBackM(visibilityM * (reveal ? 3 : 1));
-      camera.position.set(focus - back, 5.6 + back * 0.12, 4.4);
-      camera.lookAt(focus + 8, 0.8, 0);
+    let pose: Pose | null = null;
+    if (mode === 'chase') pose = chasePose(focus, displayV);
+    else if (mode === 'flyin') {
+      const u = preset ? preset.u : t / FLY_IN_S;
+      pose = flyInPose(focus, displayV, u);
+    } else if (mode === 'overhead') pose = overheadPose(focus);
+    else if (mode === 'cinematic') pose = cinematicOrbitPose(focus, 0.9 + (preset?.u ?? 0) * 0.16);
+    if (pose) {
+      camera.up.set(pose.topDown ? 1 : 0, pose.topDown ? 0 : 1, 0);
+      camera.position.set(pose.px, pose.py, pose.pz);
+      camera.lookAt(pose.lx, pose.ly, pose.lz);
       lastFocus.current = null;
     } else {
+      camera.up.set(0, 1, 0);
       const c = controlsRef.current;
       if (lastFocus.current === null) {
         camera.position.set(focus - 38, 15, 24);
@@ -213,6 +298,27 @@ function SceneContents({
       lastFocus.current = focus;
       c?.update();
     }
+
+    // Crash particles.
+    const live = fillBursts(
+      recording.collisions,
+      t,
+      (lane) => laneZ(lane, recording.lanes),
+      HAZE_RGB,
+      bursts,
+    );
+    sparks.pos.set(bursts.sparkPos);
+    sparks.col.set(bursts.sparkCol);
+    dust.pos.set(bursts.dustPos);
+    dust.col.set(bursts.dustCol);
+    sparks.geometry.setDrawRange(0, live.sparks);
+    dust.geometry.setDrawRange(0, live.dust);
+    (sparks.geometry.attributes.position as BufferAttribute).needsUpdate = true;
+    (sparks.geometry.attributes.color as BufferAttribute).needsUpdate = true;
+    (dust.geometry.attributes.position as BufferAttribute).needsUpdate = true;
+    (dust.geometry.attributes.color as BufferAttribute).needsUpdate = true;
+    if (sparksRef.current) sparksRef.current.visible = live.sparks > 0;
+    if (dustRef.current) dustRef.current.visible = live.dust > 0;
 
     // Alert wave (right-hand view only).
     const wg = waveGroup.current;
@@ -248,7 +354,22 @@ function SceneContents({
     }
     onFrame?.(focus);
     invalidate();
-  }, [recording, playback, cameraMode, showWave, visibilityM, reveal, camera, invalidate, onFrame]);
+  }, [
+    recording,
+    playback,
+    cameraMode,
+    story,
+    showWave,
+    visibilityM,
+    reveal,
+    camera,
+    scene,
+    invalidate,
+    onFrame,
+    bursts,
+    sparks,
+    dust,
+  ]);
 
   // Draw on every playback tick and whenever the inputs of draw change.
   useEffect(() => {
@@ -257,11 +378,7 @@ function SceneContents({
   }, [draw, playback]);
 
   const density = fogDensityFor(visibilityM, reveal ? 3 : 1);
-  useEffect(() => {
-    invalidate();
-  }, [density, invalidate]);
-
-  const matBody = { roughness: 0.55, metalness: 0.1 } as const;
+  const unit = [undefined, undefined, n] as const;
   return (
     <>
       <color attach="background" args={[HAZE]} />
@@ -276,49 +393,95 @@ function SceneContents({
           ref={(m) => {
             if (m) bodyRefs.current[cls] = m;
           }}
-          args={[undefined, undefined, n]}
+          args={unit}
           frustumCulled={false}
         >
           <boxGeometry args={[1, 1, 1]} />
-          <meshStandardMaterial {...matBody} />
+          <meshStandardMaterial roughness={0.5} metalness={0.12} />
         </instancedMesh>
       ))}
       <instancedMesh
         key={`cab-${n}`}
         ref={cabins}
-        args={[undefined, undefined, n]}
+        args={[undefined, undefined, n * PART_CAPACITY.cabins]}
         frustumCulled={false}
       >
         <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color="#1f2731" roughness={0.25} metalness={0.4} />
+        <meshStandardMaterial roughness={0.3} metalness={0.35} />
       </instancedMesh>
       <instancedMesh
-        key={`lt-${n}`}
-        ref={lights}
-        args={[undefined, undefined, n]}
+        key={`wh-${n}`}
+        ref={wheels}
+        args={[undefined, undefined, n * PART_CAPACITY.wheels]}
         frustumCulled={false}
       >
+        <cylinderGeometry args={[0.5, 0.5, 1, 12]} />
+        <meshStandardMaterial roughness={0.9} />
+      </instancedMesh>
+      <instancedMesh key={`lt-${n}`} ref={lights} args={unit} frustumCulled={false}>
         <boxGeometry args={[1, 1, 1]} />
         <meshBasicMaterial toneMapped={false} />
       </instancedMesh>
-      <instancedMesh
-        key={`gl-${n}`}
-        ref={glow}
-        args={[undefined, undefined, n]}
-        frustumCulled={false}
-      >
+      <instancedMesh key={`hl-${n}`} ref={headlights} args={unit} frustumCulled={false}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshBasicMaterial toneMapped={false} />
+      </instancedMesh>
+      <instancedMesh key={`gl-${n}`} ref={glow} args={unit} frustumCulled={false}>
         <boxGeometry args={[1, 1, 1]} />
         <meshBasicMaterial transparent opacity={0.3} depthWrite={false} toneMapped={false} />
       </instancedMesh>
       <instancedMesh
-        key={`sh-${n}`}
-        ref={shields}
-        args={[undefined, undefined, n]}
+        key={`cn-${n}`}
+        ref={cones}
+        args={unit}
+        frustumCulled={false}
+        geometry={coneGeometry}
+      >
+        <meshBasicMaterial
+          color="#fff3b8"
+          transparent
+          opacity={0.13}
+          depthWrite={false}
+          side={DoubleSide}
+          toneMapped={false}
+        />
+      </instancedMesh>
+      <instancedMesh
+        key={`hz-${n}`}
+        ref={hazards}
+        args={[undefined, undefined, n * PART_CAPACITY.hazards]}
         frustumCulled={false}
       >
+        <boxGeometry args={[1, 1, 1]} />
+        <meshBasicMaterial toneMapped={false} />
+      </instancedMesh>
+      <instancedMesh key={`sh-${n}`} ref={shields} args={unit} frustumCulled={false}>
         <cylinderGeometry args={[0.5, 0.5, 1, 6]} />
         <meshBasicMaterial toneMapped={false} />
       </instancedMesh>
+
+      <points ref={sparksRef} geometry={sparks.geometry} frustumCulled={false} visible={false}>
+        <pointsMaterial
+          size={0.34}
+          vertexColors
+          sizeAttenuation
+          depthWrite={false}
+          fog={false}
+          toneMapped={false}
+        />
+      </points>
+      <points ref={dustRef} geometry={dust.geometry} frustumCulled={false} visible={false}>
+        <pointsMaterial
+          size={2.2}
+          vertexColors
+          sizeAttenuation
+          transparent
+          opacity={0.45}
+          depthWrite={false}
+          fog={false}
+          toneMapped={false}
+        />
+      </points>
 
       <group ref={waveGroup} visible={false}>
         <mesh ref={waveBand} rotation={[-Math.PI / 2, 0, 0]}>
@@ -338,14 +501,14 @@ function SceneContents({
           <meshBasicMaterial
             color="#0e76ff"
             transparent
-            opacity={0.1}
+            opacity={0.07}
             depthWrite={false}
             fog={false}
           />
         </mesh>
       </group>
 
-      {cameraMode === 'orbit' && (
+      {cameraMode === 'orbit' && !story && (
         <OrbitControls
           ref={controlsRef as never}
           makeDefault
