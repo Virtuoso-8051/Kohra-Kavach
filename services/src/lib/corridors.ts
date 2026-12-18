@@ -1,14 +1,17 @@
 /**
- * Corridor catalogue served by GET /v1/corridors and used by GET /v1/state to know which
- * partitions to read. Static for M0; it will be generated from data/corridors (tools/corridor)
- * once the corridor builder lands. Geometry (polylines, lengths, bbox) lives in the corridor JSON,
- * not here, so nothing below is a measured number.
+ * Corridor catalogue served by GET /v1/corridors, used by GET /v1/state to know which partitions to
+ * read, and by the fusion, flow and fog Lambdas for geometry (band count, carriageway length, band
+ * centres). Built from the committed corridor JSON in data/corridors (tools/corridor, ODbL), which
+ * esbuild bundles into each function, so the catalogue can never drift from the geometry.
  *
  * CorridorSummary / CorridorList are built from the core Corridor contract. They belong in
  * packages/core/src/protocol/api.ts so the web app can share them (proposed to the lead).
  */
 import { z } from 'zod';
-import { BAND_LENGTH_M, Carriageway, Corridor } from '@kk/core/protocol';
+import { loadCorridor } from '@kk/core/geo';
+import { Carriageway, Corridor } from '@kk/core/protocol';
+import patnaGaya from '../../../data/corridors/patna-gaya.json' with { type: 'json' };
+import yamunaExp from '../../../data/corridors/yamuna-exp.json' with { type: 'json' };
 
 export const CarriagewaySummary = z.object({
   id: Carriageway.shape.id,
@@ -33,21 +36,25 @@ export type CorridorSummary = z.infer<typeof CorridorSummary>;
 export const CorridorList = z.object({ corridors: z.array(CorridorSummary) });
 export type CorridorList = z.infer<typeof CorridorList>;
 
-const OSM_ATTRIBUTION = '© OpenStreetMap contributors, ODbL';
+/** Full, validated corridor geometry (throws at cold start if a committed file is invalid). */
+export const CORRIDOR_GEOMETRY: readonly Corridor[] = [yamunaExp, patnaGaya].map((json) => loadCorridor(json));
 
-export const CORRIDORS: readonly CorridorSummary[] = [
-  {
-    id: 'yamuna-exp',
-    name: 'Yamuna Expressway',
-    nameHi: 'यमुना एक्सप्रेसवे',
-    kind: 'DIVIDED',
-    bandLengthM: BAND_LENGTH_M,
-    carriageways: [
-      // OSM route relations "Yamuna Expressway North" (2258068) and "... South" (2258069).
-      { id: 'nb', name: 'Yamuna Expressway North', towards: 'towards Greater Noida' },
-      { id: 'sb', name: 'Yamuna Expressway South', towards: 'towards Agra' },
-    ],
-    osmRelationIds: [2258068, 2258069],
-    attribution: OSM_ATTRIBUTION,
-  },
-];
+export const CORRIDORS: readonly CorridorSummary[] = CORRIDOR_GEOMETRY.map((c) => ({
+  id: c.id,
+  name: c.name,
+  ...(c.nameHi ? { nameHi: c.nameHi } : {}),
+  kind: c.kind,
+  bandLengthM: c.bandLengthM,
+  carriageways: c.carriageways.map((cw) => ({ id: cw.id, name: cw.name, towards: cw.towards })),
+  osmRelationIds: c.source.osmRelationIds,
+  attribution: c.source.attribution,
+}));
+
+export function corridorById(id: string): Corridor | undefined {
+  return CORRIDOR_GEOMETRY.find((c) => c.id === id);
+}
+
+/** Every (corridor, carriageway) pair, in catalogue order. */
+export function carriagewayPairs(): Array<{ corridor: string; cw: string; lengthM: number }> {
+  return CORRIDOR_GEOMETRY.flatMap((c) => c.carriageways.map((cw) => ({ corridor: c.id, cw: cw.id, lengthM: cw.lengthM })));
+}

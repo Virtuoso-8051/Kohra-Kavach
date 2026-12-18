@@ -4,6 +4,9 @@
  * Control Room loads this on open because MQTT wildcard subscribers receive no retained messages
  * (plan §5.1), then follows live updates over MQTT.
  *
+ * Hazards come from the fusion Lambda's state item (sk '#fusion', gzip FusionState, decoded in
+ * lib/state.ts), i.e. exactly what the retained kk/v1/haz topics are built from.
+ *
  * Reads with Query only (no Scan): one partition per corridor/carriageway. If any read fails the
  * request fails (503): a partial snapshot could hide a hazard, which is worse than no snapshot.
  */

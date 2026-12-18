@@ -9,6 +9,8 @@
  */
 import { PROTOCOL_VERSION } from '@kk/core/protocol';
 import type { FlowState, FogState, HazardBand, HazardState, StateSnapshot } from '@kk/core/protocol';
+import { toHazardState } from '@kk/core/fusion';
+import { decodeFusionItem, isFusionItem } from './fusion-store.js';
 import { FlowItem, FogBandItem, FogStationsItem, HazardItem } from './items.js';
 import { FOG_STATIONS_SORT_KEY } from './keys.js';
 
@@ -47,6 +49,23 @@ export function buildSnapshot(items: StateItems, nowMs: number): SnapshotResult 
 function buildHazardBands(raw: readonly unknown[], nowMs: number, nowS: number, skipped: SkippedItem[]): HazardBand[] {
   const groups = new Map<string, HazardState[]>();
   for (const r of raw) {
+    if (isFusionItem(r)) {
+      // The fusion Lambda's state item: the same source the retained haz topics are built from.
+      let decoded;
+      try {
+        decoded = decodeFusionItem(r);
+      } catch {
+        skipped.push({ table: 'hazards', reason: 'invalid fusion item', key: keyOf(r) });
+        continue;
+      }
+      if (decoded.expiresAt <= nowS) continue;
+      for (const h of Object.values(decoded.state.hazards)) {
+        const state = toHazardState(h, nowMs);
+        if (state.expiresMs <= nowMs || state.status === 'CLEARED') continue;
+        pushTo(groups, `${state.corridor}|${state.cw}|${state.band}`, state);
+      }
+      continue;
+    }
     const parsed = HazardItem.safeParse(r);
     if (!parsed.success) {
       skipped.push({ table: 'hazards', reason: 'invalid item', key: keyOf(r) });

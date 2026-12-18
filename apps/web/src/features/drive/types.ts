@@ -82,7 +82,7 @@ export interface DriveFrame {
   corridorName: string;
   visibilityM: number;
   fogCategory: FogCategory;
-  fogSource: 'DEMO' | 'METAR' | 'MODEL' | 'CROWD' | 'OPS';
+  fogSource: 'DEMO' | 'METAR' | 'MODEL' | 'CROWD' | 'OPS' | 'UNKNOWN';
   safeSpeedMps: number;
   /** Position used for the sunset calculation. */
   location: { lat: number; lon: number };

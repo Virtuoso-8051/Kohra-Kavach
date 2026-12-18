@@ -102,7 +102,7 @@ export function paramsView(p: AlertParamValues): AlertParamsView {
 const RANK: Record<AlertLevel, number> = { NONE: 0, ADVISORY: 1, WARNING: 2, CRITICAL: 3 };
 
 /** Which of the plan §6.3 rules produced the raw level (from the core explanation). */
-function ruleOf(a: HazardAssessment | undefined, level: AlertLevel): AlertRule {
+export function ruleOf(a: HazardAssessment | undefined, level: AlertLevel): AlertRule {
   if (!a) return 'NO_HAZARD';
   if (level === 'CRITICAL') return 'CRITICAL_DISTANCE';
   if (level === 'WARNING') {

@@ -17,6 +17,7 @@ export const STACK_IDS = {
   maps: 'KkMaps',
   web: 'KkWeb',
   api: 'KkApi',
+  pipeline: 'KkPipeline',
 } as const;
 
 /** S3 key prefix of flight-recorder chunks (plan §6.11); the Lambda receives it as RECORDINGS_PREFIX. */
