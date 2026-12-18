@@ -1,0 +1,383 @@
+/**
+ * The app-wide MQTT connection manager (one connection per app).
+ *
+ * - Guest credentials from the Cognito Identity Pool, a SigV4-presigned WSS URL for AWS IoT Core.
+ * - mqtt.js v5, MQTT 5, clientId = Cognito identity id, keepalive 30 s.
+ * - Own reconnect loop with exponential backoff and a FRESH presigned URL on every attempt
+ *   (presigned URLs expire, so mqtt.js's built-in reconnect, which reuses the URL, is disabled).
+ * - subscribe(topic, schema): incoming messages are validated with the shared @kk/core schemas;
+ *   invalid ones are dropped and counted. publish(topic, schema, message) validates before sending.
+ * - Connection changes and every message in/out are emitted on the event bus (flight recorder).
+ * Heavy modules (mqtt, AWS SDK) are imported only when a connection is first requested.
+ */
+import type { RuntimeConfig } from '@kk/core/protocol';
+import type { IClientOptions, MqttClient } from 'mqtt';
+import { create } from 'zustand';
+import { bus, type EventBus } from '../events/bus';
+import { backoffDelayMs } from './backoff';
+import type { GuestCredentialProvider } from './credentials';
+import { topicMatchesFilter } from './topicMatch';
+
+/** Structural subset of a zod schema, so callers pass @kk/core schemas directly. */
+export interface MessageSchema<T> {
+  parse(input: unknown): T;
+  safeParse(input: unknown): { success: true; data: T } | { success: false };
+}
+
+export type RealtimeStatus =
+  'idle' | 'connecting' | 'connected' | 'reconnecting' | 'offline' | 'error';
+
+export interface RealtimeState {
+  status: RealtimeStatus;
+  identityId: string | null;
+  /** Consecutive failed attempts since the last successful connect. */
+  attempt: number;
+  lastError: string | null;
+  connectedAtMs: number | null;
+  nextRetryAtMs: number | null;
+  received: number;
+  droppedInvalid: number;
+  published: number;
+}
+
+const INITIAL_STATE: RealtimeState = {
+  status: 'idle',
+  identityId: null,
+  attempt: 0,
+  lastError: null,
+  connectedAtMs: null,
+  nextRetryAtMs: null,
+  received: 0,
+  droppedInvalid: 0,
+  published: 0,
+};
+
+export const useRealtimeStore = create<RealtimeState>(() => ({ ...INITIAL_STATE }));
+
+/** MQTT keepalive (s): well under the IoT Core idle limit, cheap on mobile data. */
+export const MQTT_KEEPALIVE_S = 30;
+const CONNECT_TIMEOUT_MS = 15_000;
+/** AWS IoT Core accepts at most 8 topic filters per SUBSCRIBE packet. */
+const MAX_FILTERS_PER_SUBSCRIBE = 8;
+/** MQTT 5 reason code 0x8E "Session taken over": another connection used our client id. */
+const REASON_SESSION_TAKEN_OVER = 0x8e;
+/** SUBACK return code for a refused subscription. */
+const SUBACK_FAILURE = 128;
+
+export interface PublishOptions {
+  qos?: 0 | 1;
+  retain?: boolean;
+  /** MQTT 5 message expiry (s), e.g. for retained hazard snapshots. */
+  messageExpiryS?: number;
+}
+
+interface Subscription {
+  filter: string;
+  schema: MessageSchema<unknown>;
+  handler: (message: unknown, topic: string) => void;
+}
+
+const decoder = new TextDecoder();
+
+export class RealtimeManager {
+  private config: RuntimeConfig | null = null;
+  private provider: GuestCredentialProvider | null = null;
+  private client: MqttClient | null = null;
+  private readonly subs = new Map<number, Subscription>();
+  private nextSubId = 1;
+  private wanted = false;
+  private generation = 0;
+  private takenOver = false;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private listening = false;
+  private readonly events: EventBus;
+
+  constructor(events: EventBus) {
+    this.events = events;
+  }
+
+  /** Connect (or keep connected) with this config. Safe to call repeatedly. */
+  connect(config: RuntimeConfig): void {
+    const sameIdentity =
+      this.config?.identityPoolId === config.identityPoolId && this.config.region === config.region;
+    if (!sameIdentity) this.provider = null;
+    const endpointChanged = this.config?.iotEndpoint !== config.iotEndpoint;
+    this.config = config;
+    if (this.wanted && !endpointChanged && (this.client || this.retryTimer)) return;
+    this.wanted = true;
+    this.takenOver = false;
+    this.listenToNetwork();
+    useRealtimeStore.setState({ attempt: 0, lastError: null });
+    this.closeClient();
+    void this.open();
+  }
+
+  disconnect(): void {
+    this.wanted = false;
+    this.generation++;
+    this.clearRetry();
+    this.closeClient();
+    useRealtimeStore.setState({ status: 'idle', connectedAtMs: null, nextRetryAtMs: null });
+  }
+
+  /** Subscribe to an exact topic or a filter. Returns an unsubscribe function. */
+  subscribe<T>(
+    filter: string,
+    schema: MessageSchema<T>,
+    handler: (message: T, topic: string) => void,
+  ): () => void {
+    const id = this.nextSubId++;
+    const isNewFilter = !this.hasFilter(filter);
+    this.subs.set(id, {
+      filter,
+      schema,
+      handler: handler as (message: unknown, topic: string) => void,
+    });
+    if (isNewFilter && this.client?.connected) this.wireSubscribe([filter]);
+    return () => {
+      if (!this.subs.delete(id)) return;
+      if (!this.hasFilter(filter) && this.client?.connected) this.client.unsubscribe(filter);
+    };
+  }
+
+  /** Validate, then publish. Throws on an invalid message or when not connected. */
+  async publish<T>(
+    topic: string,
+    schema: MessageSchema<T>,
+    message: T,
+    opts: PublishOptions = {},
+  ): Promise<void> {
+    const valid = schema.parse(message);
+    const client = this.client;
+    if (!client?.connected) throw new Error('Not connected to AWS IoT Core');
+    const payload = JSON.stringify(valid);
+    await new Promise<void>((resolve, reject) => {
+      client.publish(
+        topic,
+        payload,
+        {
+          qos: opts.qos ?? 1,
+          retain: opts.retain ?? false,
+          ...(opts.messageExpiryS
+            ? { properties: { messageExpiryInterval: opts.messageExpiryS } }
+            : {}),
+        },
+        (err) => (err ? reject(err) : resolve()),
+      );
+    });
+    this.events.emit({ type: 'mqtt', dir: 'OUT', tMs: Date.now(), topic, payload: valid });
+    useRealtimeStore.setState((s) => ({ published: s.published + 1 }));
+  }
+
+  private async open(): Promise<void> {
+    const gen = ++this.generation;
+    const config = this.config;
+    if (!config || !this.wanted) return;
+    this.clearRetry();
+    const { attempt } = useRealtimeStore.getState();
+    this.setStatus(attempt === 0 ? 'connecting' : 'reconnecting');
+    try {
+      const [{ connect }, credentials, presign] = await Promise.all([
+        import('mqtt'),
+        import('./credentials'),
+        import('./presign'),
+      ]);
+      this.provider ??= credentials.createGuestCredentialProvider(
+        config.region,
+        config.identityPoolId,
+      );
+      const creds = await this.provider();
+      if (gen !== this.generation || !this.wanted) return;
+      useRealtimeStore.setState({ identityId: creds.identityId });
+      const url = await presign.presignIotWssUrl({
+        host: config.iotEndpoint,
+        region: config.region,
+        credentials: creds,
+      });
+      if (gen !== this.generation || !this.wanted) return;
+      const options: IClientOptions = {
+        protocolVersion: 5,
+        clientId: creds.identityId,
+        keepalive: MQTT_KEEPALIVE_S,
+        clean: true,
+        reconnectPeriod: 0,
+        connectTimeout: CONNECT_TIMEOUT_MS,
+        resubscribe: false,
+      };
+      const client = connect(url, options);
+      this.client = client;
+
+      client.on('connect', () => {
+        if (this.client !== client) return;
+        useRealtimeStore.setState({
+          attempt: 0,
+          lastError: null,
+          connectedAtMs: Date.now(),
+          nextRetryAtMs: null,
+        });
+        this.setStatus('connected');
+        const filters = this.allFilters();
+        if (filters.length > 0) this.wireSubscribe(filters);
+      });
+      client.on('message', (topic, payload) => {
+        if (this.client === client) this.dispatch(topic, payload);
+      });
+      client.on('disconnect', (packet) => {
+        if (packet.reasonCode === REASON_SESSION_TAKEN_OVER) this.takenOver = true;
+      });
+      client.on('error', (err) => {
+        if (this.client === client) useRealtimeStore.setState({ lastError: err.message });
+      });
+      client.on('close', () => {
+        if (this.client !== client) return;
+        this.client = null;
+        client.end(true);
+        this.scheduleReconnect();
+      });
+    } catch (err) {
+      if (gen !== this.generation) return;
+      useRealtimeStore.setState({ lastError: err instanceof Error ? err.message : String(err) });
+      this.scheduleReconnect();
+    }
+  }
+
+  private scheduleReconnect(): void {
+    useRealtimeStore.setState({ connectedAtMs: null });
+    if (!this.wanted) {
+      this.setStatus('idle');
+      return;
+    }
+    if (this.takenOver) {
+      this.wanted = false;
+      useRealtimeStore.setState({
+        lastError:
+          'Another tab or device connected with this identity. Connect again here to take over.',
+      });
+      this.setStatus('error');
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.setStatus('offline');
+      return;
+    }
+    const { attempt } = useRealtimeStore.getState();
+    const delay = backoffDelayMs(attempt);
+    useRealtimeStore.setState({ attempt: attempt + 1, nextRetryAtMs: Date.now() + delay });
+    this.setStatus('reconnecting');
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      void this.open();
+    }, delay);
+  }
+
+  private dispatch(topic: string, payload: Uint8Array): void {
+    let json: unknown;
+    try {
+      json = JSON.parse(decoder.decode(payload));
+    } catch {
+      useRealtimeStore.setState((s) => ({
+        received: s.received + 1,
+        droppedInvalid: s.droppedInvalid + 1,
+      }));
+      return;
+    }
+    this.events.emit({ type: 'mqtt', dir: 'IN', tMs: Date.now(), topic, payload: json });
+    let invalid = false;
+    for (const sub of this.subs.values()) {
+      if (!topicMatchesFilter(sub.filter, topic)) continue;
+      const result = sub.schema.safeParse(json);
+      if (!result.success) {
+        invalid = true;
+        continue;
+      }
+      try {
+        sub.handler(result.data, topic);
+      } catch (err) {
+        console.error(`[realtime] handler for ${sub.filter} failed`, err);
+      }
+    }
+    useRealtimeStore.setState((s) => ({
+      received: s.received + 1,
+      droppedInvalid: s.droppedInvalid + (invalid ? 1 : 0),
+    }));
+  }
+
+  private wireSubscribe(filters: string[]): void {
+    const client = this.client;
+    if (!client) return;
+    for (let i = 0; i < filters.length; i += MAX_FILTERS_PER_SUBSCRIBE) {
+      const chunk = filters.slice(i, i + MAX_FILTERS_PER_SUBSCRIBE);
+      client.subscribe(chunk, { qos: 1 }, (err, granted) => {
+        const refused = (granted ?? []).filter((g) => g.qos === SUBACK_FAILURE).map((g) => g.topic);
+        if (err || refused.length > 0) {
+          useRealtimeStore.setState({
+            lastError: err ? err.message : `Subscription refused: ${refused.join(', ')}`,
+          });
+        }
+      });
+    }
+  }
+
+  private setStatus(status: RealtimeStatus): void {
+    if (useRealtimeStore.getState().status === status) return;
+    useRealtimeStore.setState({ status });
+    const recorded = RECORDED_STATE[status];
+    if (recorded) {
+      const { lastError } = useRealtimeStore.getState();
+      this.events.emit({
+        type: 'conn',
+        tMs: Date.now(),
+        state: recorded,
+        ...(status === 'error' && lastError ? { detail: lastError.slice(0, 256) } : {}),
+      });
+    }
+  }
+
+  private hasFilter(filter: string): boolean {
+    for (const sub of this.subs.values()) if (sub.filter === filter) return true;
+    return false;
+  }
+
+  private allFilters(): string[] {
+    return [...new Set([...this.subs.values()].map((s) => s.filter))];
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    useRealtimeStore.setState({ nextRetryAtMs: null });
+  }
+
+  private closeClient(): void {
+    const client = this.client;
+    this.client = null;
+    if (client) client.end(true);
+  }
+
+  private listenToNetwork(): void {
+    if (this.listening || typeof window === 'undefined') return;
+    this.listening = true;
+    window.addEventListener('online', () => {
+      if (this.wanted && !this.client) {
+        useRealtimeStore.setState({ attempt: 0 });
+        void this.open();
+      }
+    });
+    window.addEventListener('offline', () => {
+      if (this.wanted) this.setStatus('offline');
+    });
+  }
+}
+
+const RECORDED_STATE: Partial<
+  Record<RealtimeStatus, 'CONNECTING' | 'CONNECTED' | 'RECONNECTING' | 'OFFLINE' | 'ERROR'>
+> = {
+  connecting: 'CONNECTING',
+  connected: 'CONNECTED',
+  reconnecting: 'RECONNECTING',
+  offline: 'OFFLINE',
+  error: 'ERROR',
+};
+
+/** The single app-wide connection. */
+export const realtime = new RealtimeManager(bus);

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="lamp" cx="32" cy="23" r="17" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFE27A"/>
+      <stop offset="0.28" stop-color="#FCC202" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#FCC202" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="road" x1="0" y1="26" x2="0" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#C9D8EC" stop-opacity="0.15"/>
+      <stop offset="1" stop-color="#C9D8EC" stop-opacity="0.55"/>
+    </linearGradient>
+    <clipPath id="shield"><path d="M32 4 54 11v19c0 14.5-9.4 24.6-22 30C19.4 54.6 10 44.5 10 30V11Z"/></clipPath>
+  </defs>
+  <path d="M32 4 54 11v19c0 14.5-9.4 24.6-22 30C19.4 54.6 10 44.5 10 30V11Z" fill="#0B0F14"/>
+  <g clip-path="url(#shield)">
+    <path d="M30.6 27h2.8L46 62H18Z" fill="url(#road)"/>
+    <path d="M31.6 31h.8l.3 4h-1.4ZM31.2 39h1.6l.5 6h-2.6ZM30.6 49h2.8l.7 9h-4.2Z" fill="#F7F7F5" opacity="0.85"/>
+    <circle cx="32" cy="23" r="17" fill="url(#lamp)"/>
+    <path d="M10 27.5h44M10 31h44" stroke="#F7F7F5" stroke-opacity="0.18" stroke-width="1.2"/>
+  </g>
+</svg>

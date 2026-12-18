@@ -1,0 +1,481 @@
+@import 'tailwindcss';
+
+/* ------------------------------------------------------------------------------------------------
+ * Kohra Kavach design tokens (design brief section 9). Fog is white: misty light palette, deep ink
+ * text, colour only when it means something (alert levels, safe speed). Lamp yellow is decorative.
+ * --------------------------------------------------------------------------------------------- */
+@theme {
+  --color-mist-0: #ffffff;
+  --color-mist-50: #f7f7f5;
+  --color-mist-100: #eff1f2;
+  --color-mist-200: #e1e5e9;
+  --color-mist-300: #c9d1da;
+  --color-haze-blue: #c9d8ec;
+  --color-ink-900: #0b0f14;
+  --color-ink-800: #1b222c;
+  --color-ink-600: #4b5563;
+  --color-ink-400: #8a94a3;
+  --color-brand-500: #0e76ff;
+  --color-brand-600: #0a63d8;
+  --color-brand-700: #2b5ca8;
+  --color-brand-900: #0a1f44;
+  --color-lamp-400: #fcc202;
+
+  /* Alert colour language: used for meaning only, never decoration. */
+  --color-advisory: #2563eb;
+  --color-warning: #f08c00;
+  --color-critical: #e5484d;
+  /* Deeper shades for fills that carry small white text (WCAG AA 4.5:1). */
+  --color-critical-strong: #d63a40;
+  --color-safe: #16a34a;
+  --color-safe-strong: #15803d;
+
+  --font-sans:
+    'Archivo Variable', 'Noto Sans Devanagari Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-hindi:
+    'Noto Sans Devanagari Variable', 'Archivo Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --radius-btn: 2px;
+  --radius-card: 6px;
+  --shadow-card: 0 8px 30px rgb(11 15 20 / 0.06);
+  --shadow-lift: 0 18px 60px rgb(11 15 20 / 0.12);
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --animate-fog-a: fog-a 34s ease-in-out infinite alternate;
+  --animate-fog-b: fog-b 27s ease-in-out infinite alternate;
+  --animate-fog-c: fog-c 41s ease-in-out infinite alternate;
+  --animate-edge-pulse: edge-pulse 1s ease-in-out infinite alternate;
+  --animate-ping-soft: ping-soft 2.4s var(--ease-out-soft) infinite;
+
+  @keyframes fog-a {
+    from {
+      transform: translate3d(-12%, 0, 0) scale(1);
+    }
+    to {
+      transform: translate3d(10%, -3%, 0) scale(1.08);
+    }
+  }
+  @keyframes fog-b {
+    from {
+      transform: translate3d(9%, 2%, 0) scale(1.05);
+    }
+    to {
+      transform: translate3d(-11%, -2%, 0) scale(1);
+    }
+  }
+  @keyframes fog-c {
+    from {
+      transform: translate3d(-6%, 3%, 0);
+    }
+    to {
+      transform: translate3d(8%, 0, 0);
+    }
+  }
+  @keyframes edge-pulse {
+    from {
+      opacity: 0.55;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes ping-soft {
+    0% {
+      transform: scale(0.8);
+      opacity: 0.7;
+    }
+    80%,
+    100% {
+      transform: scale(2.2);
+      opacity: 0;
+    }
+  }
+}
+
+/* Drive-mode semantic palette. Defaults are the day palette; [data-palette='night'] swaps them. */
+@theme inline {
+  --color-d-bg: var(--d-bg);
+  --color-d-surface: var(--d-surface);
+  --color-d-surface-2: var(--d-surface-2);
+  --color-d-border: var(--d-border);
+  --color-d-text: var(--d-text);
+  --color-d-muted: var(--d-muted);
+  --color-d-advisory: var(--d-advisory);
+  --color-d-warning: var(--d-warning);
+  --color-d-critical: var(--d-critical);
+  --color-d-safe: var(--d-safe);
+  --color-d-accent: var(--d-accent);
+}
+
+:root,
+[data-palette='day'] {
+  --d-bg: #f7f7f5;
+  --d-surface: #ffffff;
+  --d-surface-2: #eff1f2;
+  --d-border: #e1e5e9;
+  --d-text: #0b0f14;
+  --d-muted: #4b5563;
+  --d-advisory: #2563eb;
+  --d-warning: #f08c00;
+  --d-critical: #e5484d;
+  --d-safe: #16a34a;
+  --d-accent: #0e76ff;
+  --d-track: #e1e5e9;
+  /* Level surfaces: background, foreground, line. */
+  --d-adv-bg: #2563eb;
+  --d-adv-fg: #ffffff;
+  --d-warn-bg: #f08c00;
+  --d-warn-fg: #0b0f14;
+  --d-crit-bg: #d63a40;
+  --d-crit-fg: #ffffff;
+  --d-btn-bg: #0b0f14;
+  --d-btn-fg: #ffffff;
+}
+
+/* Night palette (Drive only): no pure white areas, alert colours dimmed to about 80% luminance. */
+[data-palette='night'] {
+  --d-bg: #05070a;
+  --d-surface: #0c1016;
+  --d-surface-2: #121820;
+  --d-border: #1f2731;
+  --d-text: #e6eaf0;
+  --d-muted: #8c96a5;
+  --d-advisory: #4a78d6;
+  --d-warning: #c77a12;
+  --d-critical: #c24448;
+  --d-safe: #2f9a57;
+  --d-accent: #4a86e0;
+  --d-track: #1f2731;
+  --d-adv-bg: #0f2149;
+  --d-adv-fg: #dfe7f7;
+  --d-warn-bg: #2d1d06;
+  --d-warn-fg: #f2d3a6;
+  --d-crit-bg: #47100f;
+  --d-crit-fg: #f8d9da;
+  --d-btn-bg: #dfe4ea;
+  --d-btn-fg: #05070a;
+  color-scheme: dark;
+}
+
+@layer base {
+  html {
+    background: var(--color-mist-50);
+    color: var(--color-ink-900);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    min-height: 100svh;
+  }
+  ::selection {
+    background: rgb(14 118 255 / 0.18);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-brand-500);
+    outline-offset: 2px;
+  }
+  [id] {
+    scroll-margin-top: 84px;
+  }
+  :lang(hi) {
+    font-family: var(--font-hindi);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+    }
+  }
+}
+
+/* Uppercase tracked label (Archivo narrow width). */
+@utility label-caps {
+  font-size: 12px;
+  line-height: 1.25;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 600;
+  font-stretch: 82%;
+}
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+@utility display-tight {
+  letter-spacing: -0.025em;
+  font-weight: 380;
+  line-height: 0.98;
+}
+/* Thin dotted technical grid lines (Sharplink). */
+@utility dotted-v {
+  background-image: linear-gradient(to bottom, var(--color-mist-300) 50%, transparent 0);
+  background-size: 1px 6px;
+  background-repeat: repeat-y;
+}
+@utility dotted-h {
+  background-image: linear-gradient(to right, var(--color-mist-300) 50%, transparent 0);
+  background-size: 6px 1px;
+  background-repeat: repeat-x;
+}
+@utility haze {
+  background: linear-gradient(
+    180deg,
+    var(--color-haze-blue) 0%,
+    #dfe7f1 45%,
+    var(--color-mist-50) 100%
+  );
+}
+@utility dot-grid {
+  background-image: radial-gradient(var(--color-mist-200) 1px, transparent 1.4px);
+  background-size: 22px 22px;
+}
+
+@layer components {
+  /* ---------- Range slider (native input, accessible) ---------- */
+  .kk-range {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 44px;
+    background: transparent;
+    cursor: pointer;
+    touch-action: pan-y;
+  }
+  .kk-range::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 3px;
+    background: linear-gradient(
+      to right,
+      var(--range-fill, var(--color-ink-900)) var(--fill, 0%),
+      var(--color-mist-200) var(--fill, 0%)
+    );
+  }
+  .kk-range::-moz-range-track {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--color-mist-200);
+  }
+  .kk-range::-moz-range-progress {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--range-fill, var(--color-ink-900));
+  }
+  .kk-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 30px;
+    height: 30px;
+    margin-top: -12px;
+    border-radius: 2px;
+    background: var(--color-mist-0);
+    border: 2px solid var(--color-ink-900);
+    box-shadow: 0 4px 14px rgb(11 15 20 / 0.18);
+    transition: transform 150ms var(--ease-out-soft);
+  }
+  .kk-range::-moz-range-thumb {
+    width: 26px;
+    height: 26px;
+    border-radius: 2px;
+    background: var(--color-mist-0);
+    border: 2px solid var(--color-ink-900);
+    box-shadow: 0 4px 14px rgb(11 15 20 / 0.18);
+  }
+  .kk-range:active::-webkit-slider-thumb {
+    transform: scale(1.08);
+  }
+  .kk-range:focus-visible {
+    outline: none;
+  }
+  .kk-range:focus-visible::-webkit-slider-thumb {
+    outline: 3px solid var(--color-brand-500);
+    outline-offset: 2px;
+  }
+  .kk-range:focus-visible::-moz-range-thumb {
+    outline: 3px solid var(--color-brand-500);
+    outline-offset: 2px;
+  }
+
+  /* ---------- Alert level surfaces (palette aware) ---------- */
+  .lvl {
+    background: var(--d-surface);
+    color: var(--d-text);
+    border-color: var(--d-border);
+  }
+  .lvl[data-level='ADVISORY'] {
+    background: var(--d-adv-bg);
+    color: var(--d-adv-fg);
+    border-color: transparent;
+  }
+  .lvl[data-level='WARNING'] {
+    background: var(--d-warn-bg);
+    color: var(--d-warn-fg);
+    border-color: transparent;
+  }
+  .lvl[data-level='CRITICAL'] {
+    background: var(--d-crit-bg);
+    color: var(--d-crit-fg);
+    border-color: transparent;
+  }
+  [data-palette='night'] .lvl[data-level='ADVISORY'] {
+    border-color: var(--d-advisory);
+  }
+  [data-palette='night'] .lvl[data-level='WARNING'] {
+    border-color: var(--d-warning);
+  }
+  [data-palette='night'] .lvl[data-level='CRITICAL'] {
+    border-color: var(--d-critical);
+  }
+
+  /* ---------- Drive layout: portrait stacks, landscape is two columns with the footer on the right ---------- */
+  .drive-root {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(min-content, 1fr) auto;
+    grid-template-areas: 'header' 'hazard' 'speed' 'footer';
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .drive-root > [data-area='footer'] {
+    position: sticky;
+    bottom: 0;
+    background: var(--d-bg);
+  }
+  @media (orientation: landscape) {
+    .drive-root {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      grid-template-areas: 'header header' 'speed hazard' 'speed footer';
+    }
+    .drive-root > [data-area='hazard'] {
+      overflow-y: auto;
+    }
+  }
+  .drive-ring {
+    width: min(70vw, 26svh, 340px);
+  }
+  @media (orientation: landscape) {
+    .drive-ring {
+      width: min(44vw, calc(100svh - 150px), 420px);
+    }
+  }
+
+  /* Critical: full-screen red edge. */
+  .critical-edge {
+    box-shadow:
+      inset 0 0 0 10px var(--d-critical),
+      inset 0 0 90px 24px color-mix(in srgb, var(--d-critical) 55%, transparent);
+  }
+}
+
+/* ---------- Illustration animations (landing hero, how it works, proof teaser) ---------- */
+@keyframes road-dash {
+  to {
+    stroke-dashoffset: -64;
+  }
+}
+@keyframes wave-ring {
+  0% {
+    transform: scale(0.15);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+@keyframes lamp-pulse {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes approach-stop {
+  0% {
+    transform: translateX(0);
+  }
+  62% {
+    transform: translateX(var(--stop-x, 300px));
+    animation-timing-function: ease-out;
+  }
+  100% {
+    transform: translateX(var(--stop-x, 300px));
+  }
+}
+@keyframes approach-crash {
+  0% {
+    transform: translateX(0);
+  }
+  55% {
+    transform: translateX(var(--stop-x, 300px));
+  }
+  100% {
+    transform: translateX(var(--stop-x, 300px));
+  }
+}
+@keyframes burst {
+  0%,
+  52% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0.9;
+    transform: scale(1.05);
+  }
+}
+@keyframes fade-cycle {
+  0%,
+  55% {
+    opacity: 0;
+  }
+  62%,
+  100% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kk-road-dash {
+    animation: road-dash 1.4s linear infinite;
+  }
+  .kk-ring {
+    transform-origin: center;
+    transform-box: fill-box;
+    animation: wave-ring 3.4s ease-out infinite;
+  }
+  .kk-lamp-pulse {
+    animation: lamp-pulse 1.1s ease-in-out infinite alternate;
+  }
+  .kk-approach-stop {
+    animation: approach-stop 7s infinite;
+  }
+  .kk-approach-crash {
+    animation: approach-crash 7s infinite;
+  }
+  .kk-burst {
+    transform-origin: center;
+    transform-box: fill-box;
+    animation: burst 7s infinite;
+  }
+  .kk-fade-cycle {
+    animation: fade-cycle 7s infinite;
+  }
+}
+.kk-approach-stop,
+.kk-approach-crash {
+  transform: translateX(var(--stop-x, 300px));
+}

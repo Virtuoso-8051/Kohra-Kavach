@@ -1,0 +1,228 @@
+{
+  "v": 1,
+  "lang": "en",
+  "voice": "Kajal",
+  "engine": "neural",
+  "region": "ap-south-1",
+  "sampleRate": 24000,
+  "generatedAt": "2026-12-18T05:12:16.499Z",
+  "clips": [
+    {
+      "id": "warn_stopped_ahead",
+      "text": "Caution! Stopped vehicles ahead. Slow down.",
+      "durationMs": 4152,
+      "bytes": 24956,
+      "drc": true
+    },
+    {
+      "id": "brake",
+      "text": "Brake! Brake now!",
+      "durationMs": 1992,
+      "bytes": 11996,
+      "drc": true
+    },
+    {
+      "id": "road_clear",
+      "text": "Road clear.",
+      "durationMs": 1056,
+      "bytes": 6380,
+      "drc": true
+    },
+    {
+      "id": "fog_reported",
+      "text": "Thank you. Dense fog noted.",
+      "durationMs": 2616,
+      "bytes": 15740,
+      "drc": true
+    },
+    {
+      "id": "dist_1000",
+      "text": "One kilometre ahead.",
+      "durationMs": 1656,
+      "bytes": 9980,
+      "drc": true
+    },
+    {
+      "id": "dist_500",
+      "text": "500 metres.",
+      "durationMs": 1680,
+      "bytes": 10124,
+      "drc": true
+    },
+    {
+      "id": "dist_300",
+      "text": "300 metres.",
+      "durationMs": 1536,
+      "bytes": 9260,
+      "drc": true
+    },
+    {
+      "id": "dist_150",
+      "text": "150 metres.",
+      "durationMs": 1824,
+      "bytes": 10988,
+      "drc": true
+    },
+    {
+      "id": "level_advisory",
+      "text": "Caution. A hazard is reported ahead on this road.",
+      "durationMs": 3816,
+      "bytes": 22940,
+      "drc": true
+    },
+    {
+      "id": "stopped_ahead",
+      "text": "Stopped vehicles ahead.",
+      "durationMs": 1656,
+      "bytes": 9980,
+      "drc": true
+    },
+    {
+      "id": "hard_braking_ahead",
+      "text": "Sudden braking ahead.",
+      "durationMs": 1536,
+      "bytes": 9260,
+      "drc": true
+    },
+    {
+      "id": "slow_traffic_ahead",
+      "text": "Slow traffic ahead.",
+      "durationMs": 1464,
+      "bytes": 8828,
+      "drc": true
+    },
+    {
+      "id": "queue_growing",
+      "text": "The queue ahead is growing towards you.",
+      "durationMs": 2304,
+      "bytes": 13868,
+      "drc": true
+    },
+    {
+      "id": "slow_down",
+      "text": "Slow down.",
+      "durationMs": 1032,
+      "bytes": 6236,
+      "drc": true
+    },
+    {
+      "id": "fog_dense",
+      "text": "Dense fog. Drive slowly and keep your distance.",
+      "durationMs": 3744,
+      "bytes": 22508,
+      "drc": true
+    },
+    {
+      "id": "kavach_active",
+      "text": "Kohra Kavach is active. Drive safely.",
+      "durationMs": 3360,
+      "bytes": 20204,
+      "drc": true
+    },
+    {
+      "id": "kavach_paused",
+      "text": "Kohra Kavach is paused. Keep the app open on screen.",
+      "durationMs": 3960,
+      "bytes": 23804,
+      "drc": true
+    },
+    {
+      "id": "gps_lost",
+      "text": "GPS signal lost.",
+      "durationMs": 1656,
+      "bytes": 9980,
+      "drc": true
+    },
+    {
+      "id": "network_lost",
+      "text": "Network lost. Alerts may be delayed.",
+      "durationMs": 3192,
+      "bytes": 19196,
+      "drc": true
+    },
+    {
+      "id": "network_restored",
+      "text": "Network restored.",
+      "durationMs": 1392,
+      "bytes": 8396,
+      "drc": true
+    },
+    {
+      "id": "demo_mode",
+      "text": "Demo mode is on. These alerts are simulated.",
+      "durationMs": 3864,
+      "bytes": 23228,
+      "drc": true
+    },
+    {
+      "id": "sound_check",
+      "text": "Sound check. Alerts will sound like this.",
+      "durationMs": 3216,
+      "bytes": 19340,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_20",
+      "text": "Dense fog. Safe speed 20 kilometres per hour.",
+      "durationMs": 3936,
+      "bytes": 23660,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_30",
+      "text": "Dense fog. Safe speed 30 kilometres per hour.",
+      "durationMs": 3816,
+      "bytes": 22940,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_40",
+      "text": "Dense fog. Safe speed 40 kilometres per hour.",
+      "durationMs": 3888,
+      "bytes": 23372,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_50",
+      "text": "Dense fog. Safe speed 50 kilometres per hour.",
+      "durationMs": 3888,
+      "bytes": 23372,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_60",
+      "text": "Dense fog. Safe speed 60 kilometres per hour.",
+      "durationMs": 3936,
+      "bytes": 23660,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_70",
+      "text": "Dense fog. Safe speed 70 kilometres per hour.",
+      "durationMs": 4056,
+      "bytes": 24380,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_80",
+      "text": "Dense fog. Safe speed 80 kilometres per hour.",
+      "durationMs": 3888,
+      "bytes": 23372,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_90",
+      "text": "Dense fog. Safe speed 90 kilometres per hour.",
+      "durationMs": 4056,
+      "bytes": 24380,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_100",
+      "text": "Dense fog. Safe speed 100 kilometres per hour.",
+      "durationMs": 4224,
+      "bytes": 25388,
+      "drc": true
+    }
+  ]
+}
