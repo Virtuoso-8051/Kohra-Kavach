@@ -1,0 +1,97 @@
+/**
+ * Standard Kohra Kavach Lambda: Node.js 22 on arm64, ESM bundle built by the local esbuild (no
+ * Docker), minified with source maps, X-Ray active tracing, Powertools logging, its own log group
+ * (2 weeks) and its own role that can write only to that log group. Callers add data permissions
+ * explicitly with addToRolePolicy, so every function stays least-privilege.
+ * No reserved concurrency: new accounts start with a total of 10 (plan §17).
+ */
+import * as path from 'node:path';
+import { Duration, RemovalPolicy } from 'aws-cdk-lib';
+import { Role, ServicePrincipal, type PolicyStatement } from 'aws-cdk-lib/aws-iam';
+import { Architecture, Runtime, Tracing } from 'aws-cdk-lib/aws-lambda';
+import { NodejsFunction, OutputFormat } from 'aws-cdk-lib/aws-lambda-nodejs';
+import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
+import { Construct } from 'constructs';
+import { REPO_ROOT } from './config.js';
+import { NAG_REASONS, acknowledge } from './nag.js';
+
+/**
+ * Bundled CommonJS dependencies (aws-xray-sdk-core under the Powertools Tracer) call require();
+ * ESM output needs a real require, as recommended by the Powertools docs for ESM bundles.
+ */
+const ESM_REQUIRE_BANNER = "import { createRequire } from 'module';const require = createRequire(import.meta.url);";
+
+export interface KkFunctionProps {
+  /** Handler file relative to the repository root, e.g. services/src/api/time.ts (export `handler`). */
+  entry: string;
+  /** POWERTOOLS_SERVICE_NAME, e.g. kk-api-time. */
+  serviceName: string;
+  description: string;
+  environment?: Record<string, string>;
+  memorySize?: number;
+  timeout?: Duration;
+}
+
+export class KkFunction extends Construct {
+  readonly fn: NodejsFunction;
+  readonly role: Role;
+  readonly logGroup: LogGroup;
+
+  constructor(scope: Construct, id: string, props: KkFunctionProps) {
+    super(scope, id);
+
+    this.logGroup = new LogGroup(this, 'Logs', {
+      retention: RetentionDays.TWO_WEEKS,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+
+    this.role = new Role(this, 'Role', {
+      assumedBy: new ServicePrincipal('lambda.amazonaws.com'),
+      description: `Execution role of ${props.serviceName}: own log group, X-Ray, and explicitly granted data actions only`,
+    });
+    this.logGroup.grantWrite(this.role);
+
+    this.fn = new NodejsFunction(this, 'Fn', {
+      entry: path.join(REPO_ROOT, props.entry),
+      handler: 'handler',
+      description: props.description,
+      runtime: Runtime.NODEJS_22_X,
+      architecture: Architecture.ARM_64,
+      memorySize: props.memorySize ?? 256,
+      timeout: props.timeout ?? Duration.seconds(5),
+      tracing: Tracing.ACTIVE,
+      role: this.role,
+      logGroup: this.logGroup,
+      projectRoot: REPO_ROOT,
+      depsLockFilePath: path.join(REPO_ROOT, 'package-lock.json'),
+      environment: {
+        POWERTOOLS_SERVICE_NAME: props.serviceName,
+        POWERTOOLS_LOG_LEVEL: 'INFO',
+        NODE_OPTIONS: '--enable-source-maps',
+        ...props.environment,
+      },
+      bundling: {
+        format: OutputFormat.ESM,
+        target: 'node22',
+        mainFields: ['module', 'main'],
+        minify: true,
+        sourceMap: true,
+        sourcesContent: false,
+        // Bundle everything (AWS SDK included): the deployed code is exactly what the tests ran.
+        externalModules: [],
+        banner: ESM_REQUIRE_BANNER,
+        forceDockerBundling: false,
+      },
+    });
+
+    acknowledge(
+      this,
+      { id: 'AwsSolutions-L1', reason: NAG_REASONS.nodeRuntime },
+      { id: 'AwsSolutions-IAM5[Resource::*]', reason: NAG_REASONS.xray },
+    );
+  }
+
+  addToRolePolicy(statement: PolicyStatement): void {
+    this.role.addToPrincipalPolicy(statement);
+  }
+}

@@ -9,8 +9,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run --passWithNoTests",
-    "e2e": "playwright test"
+    "test": "vitest run",
+    "format:check": "prettier --check src test scripts index.html vite.config.ts vitest.config.ts ../../tests/e2e/playwright",
+    "e2e": "playwright test -c ../../tests/e2e/playwright/playwright.config.ts",
+    "icons": "node scripts/rasterize-icons.mjs"
   },
   "dependencies": {
     "@aws-crypto/sha256-js": "^6.0.1",
@@ -36,6 +38,7 @@
     "react-router": "^8.5.5",
     "recharts": "^3.11.3",
     "three": "^0.187.0",
+    "zod": "^4.6.7",
     "zustand": "^5.1.0"
   },
   "devDependencies": {

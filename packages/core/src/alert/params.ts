@@ -102,6 +102,24 @@ export const ALERT_PARAMS = defineParams('alert', {
       note: 'Prevents flickering alerts from GPS noise; escalation is always immediate.',
     },
   },
+  minAlertSpeedMps: {
+    value: 1,
+    unit: 'm/s',
+    description: 'Below this speed the follower gets at most an ADVISORY (it cannot run into the queue).',
+    range: [0, 10],
+    provenance: {
+      kind: 'ENGINEERING',
+      ref: 'Kohra Kavach design',
+      note: 'A stopped car would otherwise get a CRITICAL "BRAKE" alarm from the 50 m margin (d_eff = 0 <= D_emg(0) + 50). 1 m/s is above standstill GPS jitter and below walking pace.',
+    },
+  },
+  cueMemoryS: {
+    value: 600,
+    unit: 's',
+    description: 'Countdown cues already spoken for a hazard are remembered this long after it was last seen.',
+    range: [10, 7200],
+    provenance: { kind: 'ENGINEERING', ref: 'Kohra Kavach design', note: 'A hazard that flickers out and back must not repeat its countdown.' },
+  },
   countdownFirstM: {
     value: 500,
     unit: 'm',
