@@ -1,0 +1,403 @@
+/**
+ * deck.gl layers for the Control Room map. Static data (road lines, flow and fog strips) is cached
+ * per source object so deck only re-uploads what changed; vehicles, hazard pulses and the warning
+ * wave are rebuilt every frame (small arrays).
+ */
+import { carriagewayOf, slicePolyline, type LonLatTuple } from '@kk/core/geo';
+import type { Carriageway, Corridor, FlowState, FogState, HazardState } from '@kk/core/protocol';
+import type { Layer } from '@deck.gl/core';
+import {
+  ColumnLayer,
+  PathLayer,
+  ScatterplotLayer,
+  SolidPolygonLayer,
+  TextLayer,
+} from '@deck.gl/layers';
+import {
+  CAR_HEIGHT_M,
+  COLORS,
+  flowColor,
+  fogStyle,
+  formatChainageKm,
+  hazardColor,
+  metersPerPixel,
+  poseAt,
+  pulseAlpha,
+  pulseRadiusM,
+  vehicleFootprint,
+  vehicleScale,
+  waveSegment,
+  type Rgba,
+  type VehicleTrack,
+  type Wave,
+} from './geometry';
+import type { MapStyleKind } from './store';
+
+export interface LayerContext {
+  corridor: Corridor;
+  styleKind: MapStyleKind;
+  nowMs: number;
+  zoom: number;
+  latDeg: number;
+  reducedMotion: boolean;
+  /** Draw flat layers below this style layer (the first label), so place names stay readable. */
+  beforeId: string | undefined;
+  hazards: HazardState[];
+  flows: FlowState[];
+  fog: FogState | undefined;
+  waves: Wave[];
+  vehicles: VehicleTrack[];
+}
+
+interface PathDatum {
+  path: LonLatTuple[];
+  color: Rgba;
+  width: number;
+}
+
+const roadCache = new WeakMap<Corridor, PathDatum[]>();
+const flowCache = new WeakMap<FlowState, PathDatum[]>();
+const fogCache = new WeakMap<FogState, PathDatum[]>();
+
+const DIRECTION_COLORS: Rgba[] = [
+  [COLORS.brand[0], COLORS.brand[1], COLORS.brand[2], 235],
+  [COLORS.violet[0], COLORS.violet[1], COLORS.violet[2], 235],
+  [20, 184, 166, 235],
+  [236, 72, 153, 235],
+];
+
+export function roadData(corridor: Corridor): PathDatum[] {
+  let d = roadCache.get(corridor);
+  if (!d) {
+    d = corridor.carriageways.map((cw, i) => ({
+      path: cw.coords as LonLatTuple[],
+      color: DIRECTION_COLORS[i % DIRECTION_COLORS.length]!,
+      width: 7,
+    }));
+    roadCache.set(corridor, d);
+  }
+  return d;
+}
+
+function sliceOf(cw: Carriageway, fromM: number, toM: number): LonLatTuple[] | null {
+  if (!(toM > fromM)) return null;
+  try {
+    return slicePolyline(cw, fromM, toM).coords;
+  } catch {
+    return null;
+  }
+}
+
+export function flowData(corridor: Corridor, flow: FlowState): PathDatum[] {
+  let d = flowCache.get(flow);
+  if (!d) {
+    d = [];
+    const cw = carriagewayOf(corridor, flow.cw);
+    if (cw) {
+      for (const b of flow.bands) {
+        if (b.n <= 0) continue;
+        const path = sliceOf(cw, b.band * 2000, Math.min(cw.lengthM, (b.band + 1) * 2000));
+        if (path) d.push({ path, color: flowColor(b.meanSpeedMps, b.condition), width: 11 });
+      }
+    }
+    flowCache.set(flow, d);
+  }
+  return d;
+}
+
+export function fogData(corridor: Corridor, fog: FogState, light: boolean): PathDatum[] {
+  let d = fogCache.get(fog);
+  if (!d) {
+    d = [];
+    for (const b of fog.bands) {
+      const style = fogStyle(b.category);
+      const cw = carriagewayOf(corridor, b.cw);
+      if (!style || !cw) continue;
+      const path = sliceOf(cw, b.band * 2000, Math.min(cw.lengthM, (b.band + 1) * 2000));
+      if (path) {
+        const tone: [number, number, number] = light ? [150, 165, 185] : [238, 243, 249];
+        d.push({ path, color: [tone[0], tone[1], tone[2], style.alpha], width: style.widthM });
+      }
+    }
+    fogCache.set(fog, d);
+  }
+  return d;
+}
+
+const STATUS_LABEL: Record<HazardState['status'], string> = {
+  CANDIDATE: 'POSSIBLE',
+  CONFIRMED: 'CONFIRMED',
+  GROWING: 'QUEUE GROWING',
+  CLEARING: 'CLEARING',
+  CLEARED: 'CLEARED',
+};
+
+export function vehicleColor(t: VehicleTrack, light = false): Rgba {
+  if (t.crashed) return [190, 30, 40, 255];
+  if (t.speedMps < 1) return [229, 72, 77, 255];
+  if (t.speedMps < 8) return [240, 140, 0, 255];
+  if (t.src === 'phone') return [14, 118, 255, 255];
+  if (t.src === 'telematics') return [124, 92, 255, 255];
+  return light ? [58, 70, 90, 255] : [236, 241, 248, 255];
+}
+
+interface VehicleDatum {
+  polygon: [number, number][];
+  color: Rgba;
+  height: number;
+}
+
+export function buildLayers(ctx: LayerContext): Layer[] {
+  const { corridor, nowMs, zoom, latDeg } = ctx;
+  const light = ctx.styleKind === 'light';
+  const flat = ctx.beforeId ? { beforeId: ctx.beforeId } : {};
+  const layers: Layer[] = [];
+  const mpp = metersPerPixel(zoom, latDeg);
+
+  // Fog bands: translucent mist under everything else on the road (a wide faint pass under a
+  // narrower denser one, so the edge reads as soft).
+  if (ctx.fog) {
+    const mist = fogData(corridor, ctx.fog, light);
+    for (const [id, widthK, alphaK] of [
+      ['fog-outer', 1.7, 0.45],
+      ['fog-inner', 1, 0.8],
+    ] as const) {
+      layers.push(
+        new PathLayer<PathDatum>({
+          id,
+          data: mist,
+          getPath: (d) => d.path as [number, number][],
+          getColor: (d) => [d.color[0], d.color[1], d.color[2], d.color[3] * alphaK],
+          getWidth: (d) => d.width * widthK,
+          widthUnits: 'meters',
+          widthMinPixels: 8,
+          capRounded: true,
+          jointRounded: true,
+          updateTriggers: { getColor: [mist], getWidth: [mist] },
+          ...flat,
+        }),
+      );
+    }
+  }
+
+  const roads = roadData(corridor);
+  layers.push(
+    new PathLayer<PathDatum>({
+      id: 'road-casing',
+      data: roads,
+      getPath: (d) => d.path as [number, number][],
+      getColor: light ? [11, 15, 20, 70] : [255, 255, 255, 110],
+      getWidth: 15,
+      widthUnits: 'meters',
+      widthMinPixels: 5,
+      capRounded: true,
+      jointRounded: true,
+      ...flat,
+    }),
+    new PathLayer<PathDatum>({
+      id: 'road-line',
+      data: roads,
+      getPath: (d) => d.path as [number, number][],
+      getColor: (d) => d.color,
+      getWidth: (d) => d.width,
+      widthUnits: 'meters',
+      widthMinPixels: 2.5,
+      capRounded: true,
+      jointRounded: true,
+      ...flat,
+    }),
+  );
+
+  const flowSegs = ctx.flows.flatMap((f) => flowData(corridor, f));
+  if (flowSegs.length > 0) {
+    layers.push(
+      new PathLayer<PathDatum>({
+        id: 'flow',
+        data: flowSegs,
+        getPath: (d) => d.path as [number, number][],
+        getColor: (d) => d.color,
+        getWidth: (d) => d.width,
+        widthUnits: 'meters',
+        widthMinPixels: 4,
+        capRounded: true,
+        jointRounded: true,
+        ...flat,
+      }),
+    );
+  }
+
+  // Queue extent: tail to head along the road.
+  const spans: Array<{ path: LonLatTuple[]; color: Rgba }> = [];
+  for (const h of ctx.hazards) {
+    const cw = carriagewayOf(corridor, h.cw);
+    const path = cw ? sliceOf(cw, h.tailChainageM, h.headChainageM) : null;
+    if (path) spans.push({ path, color: hazardColor(h.status, 255) });
+  }
+  if (spans.length > 0) {
+    layers.push(
+      new PathLayer({
+        id: 'hazard-span',
+        data: spans,
+        getPath: (d) => d.path as [number, number][],
+        getColor: (d) => d.color,
+        getWidth: 16,
+        widthUnits: 'meters',
+        widthMinPixels: 6,
+        capRounded: true,
+        jointRounded: true,
+        ...flat,
+      }),
+    );
+  }
+
+  // The warning wave: a glowing band travelling upstream along the real carriageway.
+  const glow: Array<{ path: LonLatTuple[]; alpha: number }> = [];
+  for (const w of ctx.waves) {
+    const cw = carriagewayOf(corridor, w.cw);
+    const seg = cw ? waveSegment(w, nowMs, ctx.reducedMotion) : null;
+    const path = cw && seg ? sliceOf(cw, seg.fromM, seg.toM) : null;
+    if (path && seg) glow.push({ path, alpha: seg.alpha });
+  }
+  if (glow.length > 0) {
+    const tiers: Array<[string, number, [number, number, number], number]> = [
+      ['wave-halo', 120, [255, 140, 0], 0.3],
+      ['wave-mid', 50, [255, 150, 20], 0.6],
+      ['wave-core', 18, [255, 214, 120], 1],
+    ];
+    for (const [id, width, rgb, maxA] of tiers) {
+      layers.push(
+        new PathLayer({
+          id,
+          data: glow,
+          getPath: (d: (typeof glow)[number]) => d.path as [number, number][],
+          getColor: (d: (typeof glow)[number]) =>
+            [rgb[0], rgb[1], rgb[2], Math.round(255 * maxA * d.alpha)] as Rgba,
+          getWidth: width,
+          widthUnits: 'meters',
+          widthMinPixels: id === 'wave-core' ? 4 : id === 'wave-mid' ? 10 : 22,
+          capRounded: true,
+          jointRounded: true,
+          updateTriggers: { getColor: [nowMs] },
+          ...flat,
+        }),
+      );
+    }
+  }
+
+  // Vehicles: extruded car footprints, enlarged so they read from far out.
+  if (ctx.vehicles.length > 0) {
+    const scale = vehicleScale(zoom, latDeg);
+    const data: VehicleDatum[] = ctx.vehicles.map((t) => {
+      const p = poseAt(t, nowMs);
+      return {
+        polygon: vehicleFootprint(p.lat, p.lon, p.headingDeg, scale),
+        color: vehicleColor(t, light),
+        height: CAR_HEIGHT_M * scale * 0.6,
+      };
+    });
+    layers.push(
+      new SolidPolygonLayer<VehicleDatum>({
+        id: 'vehicles',
+        data,
+        getPolygon: (d) => d.polygon,
+        getFillColor: (d) => d.color,
+        getElevation: (d) => d.height,
+        extruded: true,
+        material: { ambient: 0.65, diffuse: 0.7, shininess: 40, specularColor: [70, 76, 84] },
+        updateTriggers: { getPolygon: [nowMs], getFillColor: [nowMs], getElevation: [scale] },
+      }),
+    );
+    const marked = ctx.vehicles.filter((t) => t.src === 'phone');
+    if (marked.length > 0) {
+      layers.push(
+        new ScatterplotLayer<VehicleTrack>({
+          id: 'vehicle-ring',
+          data: marked,
+          getPosition: (t) => {
+            const p = poseAt(t, nowMs);
+            return [p.lon, p.lat];
+          },
+          radiusUnits: 'pixels',
+          getRadius: 13,
+          stroked: true,
+          filled: false,
+          lineWidthUnits: 'pixels',
+          getLineWidth: 2.5,
+          getLineColor: [255, 255, 255, 230],
+          updateTriggers: { getPosition: [nowMs] },
+        }),
+      );
+    }
+  }
+
+  // Hazards: pulsing ring, solid core, a beam of light, and a label.
+  if (ctx.hazards.length > 0) {
+    const beamRadius = Math.max(4, mpp * 3);
+    const beamHeight = Math.max(120, mpp * 90);
+    layers.push(
+      new ScatterplotLayer<HazardState>({
+        id: 'hazard-pulse',
+        data: ctx.hazards,
+        getPosition: (h) => [h.lon, h.lat],
+        getRadius: ctx.reducedMotion ? 40 : pulseRadiusM(nowMs, 22),
+        radiusUnits: 'meters',
+        radiusMinPixels: 10,
+        stroked: true,
+        filled: false,
+        lineWidthUnits: 'pixels',
+        getLineWidth: 3,
+        getLineColor: (h) => hazardColor(h.status, ctx.reducedMotion ? 200 : pulseAlpha(nowMs)),
+        updateTriggers: { getRadius: [nowMs], getLineColor: [nowMs] },
+      }),
+      new ScatterplotLayer<HazardState>({
+        id: 'hazard-core',
+        data: ctx.hazards,
+        getPosition: (h) => [h.lon, h.lat],
+        getRadius: 14,
+        radiusUnits: 'meters',
+        radiusMinPixels: 7,
+        stroked: true,
+        lineWidthUnits: 'pixels',
+        getLineWidth: 2,
+        getLineColor: [255, 255, 255, 255],
+        getFillColor: (h) => hazardColor(h.status),
+      }),
+      new ColumnLayer<HazardState>({
+        id: 'hazard-beam',
+        data: ctx.hazards,
+        getPosition: (h) => [h.lon, h.lat],
+        diskResolution: 12,
+        radius: beamRadius,
+        extruded: true,
+        getElevation: beamHeight,
+        getFillColor: (h) => hazardColor(h.status, 150),
+        material: false,
+        updateTriggers: { getFillColor: [nowMs] },
+      }),
+      new TextLayer<HazardState>({
+        id: 'hazard-label',
+        data: ctx.hazards,
+        getPosition: (h) => [h.lon, h.lat, beamHeight + 10],
+        getText: (h) =>
+          `${STATUS_LABEL[h.status]}  ${formatChainageKm(h.tailChainageM)}  ${h.vehicles} veh${h.demo ? '  SIM' : ''}`,
+        getSize: 13,
+        sizeUnits: 'pixels',
+        getColor: [11, 15, 20, 255],
+        fontFamily: 'Archivo Variable, Archivo, system-ui, sans-serif',
+        fontWeight: 600,
+        background: true,
+        backgroundPadding: [8, 4, 8, 4],
+        getBackgroundColor: [255, 255, 255, 235],
+        getBorderColor: (h) => hazardColor(h.status),
+        getBorderWidth: 1.5,
+        getPixelOffset: [0, -6],
+        getTextAnchor: 'middle',
+        getAlignmentBaseline: 'bottom',
+        billboard: true,
+        characterSet: 'auto',
+        updateTriggers: { getText: [ctx.hazards.map((h) => h.updatedMs).join(',')] },
+      }),
+    );
+  }
+  return layers;
+}

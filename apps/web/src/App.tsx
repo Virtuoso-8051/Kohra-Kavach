@@ -26,7 +26,7 @@ const router = createBrowserRouter([
       },
       {
         path: 'control',
-        lazy: async () => ({ Component: (await import('./routes/Placeholders')).ControlPage }),
+        lazy: async () => ({ Component: (await import('./features/control/ControlRoomPage')).default }),
       },
       {
         path: 'lab',
