@@ -26,13 +26,20 @@ export async function loadControlCorridor(id: string): Promise<Corridor> {
   return corridor;
 }
 
-/** Shown when the corridor index can't be loaded: the two corridors we ship. */
+/** Shown when the corridor index can't be loaded: the corridors we ship. */
 export const FALLBACK_CORRIDORS: CorridorIndexEntry[] = [
   {
     id: 'test-highway-b',
-    name: 'City–Town Road (Highway A)',
+    name: 'Test Highway B (divided)',
     nameHi: 'टेस्ट हाईवे B',
-    bbox: [85.108, 25.523, 85.128, 25.58],
+    bbox: [85.10899, 25.523245, 85.127969, 25.579499],
+    carriageways: [],
+  },
+  {
+    id: 'zone-street',
+    name: 'Locality Road (Locality)',
+    nameHi: 'इलाका रोड (इलाका)',
+    bbox: [85.123177, 25.563616, 85.127969, 25.579498],
     carriageways: [],
   },
   {

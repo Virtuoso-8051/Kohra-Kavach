@@ -41,6 +41,20 @@ test.describe('drive mode (demo feed)', () => {
     expect(fontSize).toBeGreaterThanOrEqual(96);
   });
 
+  test('idle copy follows the chosen mode, with no stale "next build" text', async ({ page }) => {
+    await page.goto('/drive');
+    const card = page.getByTestId('hazard-card');
+    await expect(card).toContainText('Scripted demo on the Yamuna Expressway (no real sensors).');
+    await expect(card).not.toContainText('next build');
+    await page.getByTestId('source-live').click();
+    await expect(card).toContainText(
+      'Live mode: real GPS and motion. Tap Check phone and start. Recording starts automatically.',
+    );
+    await expect(page.getByTestId('idle-live-meta')).toContainText('Role:');
+    await expect(card).not.toContainText('next build');
+    await expect(card).not.toContainText('scripted demo drive');
+  });
+
   test('the demo drive goes through every alert level and finishes', async ({ page }) => {
     await recordLevels(page);
     await page.goto('/drive?speed=10');
