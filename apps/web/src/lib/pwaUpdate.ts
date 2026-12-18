@@ -1,0 +1,76 @@
+/**
+ * Service-worker update flow. A new build is downloaded in the background and waits; the page shows
+ * an "Update" toast, and only the user's tap activates it (updateSW(true) reloads the page). The
+ * worker is also asked to check for a new build every minute and whenever the page becomes visible.
+ */
+import { create } from 'zustand';
+
+/** How often an open page asks the server for a newer service worker. */
+export const UPDATE_CHECK_INTERVAL_MS = 60_000;
+
+interface UpdateStore {
+  /** A new build is installed and waiting. */
+  needRefresh: boolean;
+  /** Activates the waiting worker and reloads. Set once the worker is registered. */
+  apply: (() => Promise<void>) | null;
+  setNeedRefresh: (v: boolean) => void;
+  setApply: (fn: (() => Promise<void>) | null) => void;
+}
+
+export const useUpdateStore = create<UpdateStore>((set) => ({
+  needRefresh: false,
+  apply: null,
+  setNeedRefresh: (needRefresh) => set({ needRefresh }),
+  setApply: (apply) => set({ apply }),
+}));
+
+/**
+ * Starts the periodic and on-visibility update checks for a registration. Returns a cleanup function.
+ * Exported separately so it can be tested without a service worker.
+ */
+export function watchForUpdates(
+  registration: { update: () => Promise<unknown> },
+  doc: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'> = document,
+  intervalMs: number = UPDATE_CHECK_INTERVAL_MS,
+): () => void {
+  const check = () => {
+    registration.update().catch(() => undefined); // offline: try again next time
+  };
+  const onVisible = () => {
+    if (doc.visibilityState === 'visible') check();
+  };
+  const timer = setInterval(check, intervalMs);
+  doc.addEventListener('visibilitychange', onVisible);
+  return () => {
+    clearInterval(timer);
+    doc.removeEventListener('visibilitychange', onVisible);
+  };
+}
+
+/** Registers the service worker (production builds only) and wires it into the update store. */
+export async function registerServiceWorker(): Promise<void> {
+  if (!('serviceWorker' in navigator)) return;
+  const { registerSW } = await import('virtual:pwa-register');
+  const updateSW = registerSW({
+    onNeedRefresh() {
+      useUpdateStore.getState().setNeedRefresh(true);
+    },
+    onRegisteredSW(_url, registration) {
+      if (registration) watchForUpdates(registration);
+    },
+  });
+  useUpdateStore.getState().setApply(() => updateSW(true));
+  void warmCorridorCache();
+}
+
+/** Fetches the corridor index and files once so the network-first cache holds them for offline Drive mode. */
+async function warmCorridorCache(): Promise<void> {
+  try {
+    const res = await fetch('/corridors/index.json');
+    if (!res.ok) return;
+    const index = (await res.json()) as { corridors?: Array<{ id: string }> };
+    await Promise.all((index.corridors ?? []).map((c) => fetch(`/corridors/${c.id}.json`)));
+  } catch {
+    // offline or no worker yet: Drive mode fetches them itself when it starts
+  }
+}
