@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mapStyleUrl } from '../web-config/aws.js';
 import { mp3Info } from '../voice/mp3.js';
-import { COUNTDOWN_M, buildPhrases } from '../voice/phrases.js';
+import { VOICE_CLIP, VOICE_TEXT, distanceClipId, safeSpeedClipId } from '../../apps/web/src/lib/audio/voiceLibrary.js';
 import { percentile, presignIotWssUrl } from './presign.js';
 
 const creds = { accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY' };
@@ -38,13 +38,13 @@ describe('map style URLs', () => {
 });
 
 describe('voice library', () => {
-  it('covers levels, countdowns from the alert registry and safe speeds 20..100', () => {
-    const ids = buildPhrases().map((p) => p.id);
-    expect(COUNTDOWN_M).toEqual([500, 300, 150]);
-    for (const id of ['level-warning', 'level-critical', 'stopped-ahead', 'brake-now', 'kavach-active', 'countdown-150', 'warning-500', 'fog-safe-speed-20', 'fog-safe-speed-100']) {
+  it('covers every web cue, countdowns and safe speeds 20..100 in both languages', () => {
+    const ids = Object.keys(VOICE_TEXT);
+    for (const id of [...Object.values(VOICE_CLIP), distanceClipId(500), distanceClipId(300), distanceClipId(150), safeSpeedClipId(20), safeSpeedClipId(100)]) {
       expect(ids).toContain(id);
     }
-    expect(ids.filter((i) => i.startsWith('fog-safe-speed-'))).toHaveLength(9);
+    expect(ids.filter((i) => i.startsWith('fog_safe_speed_'))).toHaveLength(9);
+    for (const id of ids) expect(VOICE_TEXT[id]!.en && VOICE_TEXT[id]!.hi).toBeTruthy();
   });
 
   it('measures MP3 duration from frame headers, skipping ID3 and junk', () => {

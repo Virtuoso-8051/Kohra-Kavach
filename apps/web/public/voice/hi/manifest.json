@@ -1,0 +1,228 @@
+{
+  "v": 1,
+  "lang": "hi",
+  "voice": "Kajal",
+  "engine": "neural",
+  "region": "ap-south-1",
+  "sampleRate": 24000,
+  "generatedAt": "2026-12-18T05:12:01.592Z",
+  "clips": [
+    {
+      "id": "warn_stopped_ahead",
+      "text": "सावधान! आगे गाड़ियाँ रुकी हैं, गति कम करें।",
+      "durationMs": 3984,
+      "bytes": 23948,
+      "drc": true
+    },
+    {
+      "id": "brake",
+      "text": "ब्रेक लगाएँ! तुरंत ब्रेक!",
+      "durationMs": 2520,
+      "bytes": 15164,
+      "drc": true
+    },
+    {
+      "id": "road_clear",
+      "text": "रास्ता साफ़ है।",
+      "durationMs": 1392,
+      "bytes": 8396,
+      "drc": true
+    },
+    {
+      "id": "fog_reported",
+      "text": "धन्यवाद। घना कोहरा दर्ज किया गया।",
+      "durationMs": 3360,
+      "bytes": 20204,
+      "drc": true
+    },
+    {
+      "id": "dist_1000",
+      "text": "एक किलोमीटर आगे।",
+      "durationMs": 1608,
+      "bytes": 9692,
+      "drc": true
+    },
+    {
+      "id": "dist_500",
+      "text": "पाँच सौ मीटर।",
+      "durationMs": 1272,
+      "bytes": 7676,
+      "drc": true
+    },
+    {
+      "id": "dist_300",
+      "text": "तीन सौ मीटर।",
+      "durationMs": 1224,
+      "bytes": 7388,
+      "drc": true
+    },
+    {
+      "id": "dist_150",
+      "text": "डेढ़ सौ मीटर।",
+      "durationMs": 1272,
+      "bytes": 7676,
+      "drc": true
+    },
+    {
+      "id": "level_advisory",
+      "text": "सावधान। आगे इस सड़क पर ख़तरे की सूचना है।",
+      "durationMs": 3936,
+      "bytes": 23660,
+      "drc": true
+    },
+    {
+      "id": "stopped_ahead",
+      "text": "आगे गाड़ियाँ रुकी हैं।",
+      "durationMs": 1680,
+      "bytes": 10124,
+      "drc": true
+    },
+    {
+      "id": "hard_braking_ahead",
+      "text": "आगे अचानक ब्रेक लगे हैं।",
+      "durationMs": 1968,
+      "bytes": 11852,
+      "drc": true
+    },
+    {
+      "id": "slow_traffic_ahead",
+      "text": "आगे ट्रैफ़िक धीमा है।",
+      "durationMs": 1704,
+      "bytes": 10268,
+      "drc": true
+    },
+    {
+      "id": "queue_growing",
+      "text": "आगे की कतार आपकी ओर बढ़ रही है।",
+      "durationMs": 2496,
+      "bytes": 15020,
+      "drc": true
+    },
+    {
+      "id": "slow_down",
+      "text": "गति कम करें।",
+      "durationMs": 1296,
+      "bytes": 7820,
+      "drc": true
+    },
+    {
+      "id": "fog_dense",
+      "text": "घना कोहरा है। धीरे चलें, आगे वाली गाड़ी से दूरी रखें।",
+      "durationMs": 4632,
+      "bytes": 27836,
+      "drc": true
+    },
+    {
+      "id": "kavach_active",
+      "text": "कोहरा कवच चालू है। सुरक्षित चलें।",
+      "durationMs": 3312,
+      "bytes": 19916,
+      "drc": true
+    },
+    {
+      "id": "kavach_paused",
+      "text": "कोहरा कवच रुका हुआ है। ऐप को स्क्रीन पर खुला रखें।",
+      "durationMs": 4200,
+      "bytes": 25244,
+      "drc": true
+    },
+    {
+      "id": "gps_lost",
+      "text": "जीपीएस सिग्नल नहीं मिल रहा।",
+      "durationMs": 1968,
+      "bytes": 11852,
+      "drc": true
+    },
+    {
+      "id": "network_lost",
+      "text": "नेटवर्क नहीं है। चेतावनी में देरी हो सकती है।",
+      "durationMs": 3816,
+      "bytes": 22940,
+      "drc": true
+    },
+    {
+      "id": "network_restored",
+      "text": "नेटवर्क वापस आ गया।",
+      "durationMs": 1656,
+      "bytes": 9980,
+      "drc": true
+    },
+    {
+      "id": "demo_mode",
+      "text": "डेमो मोड चालू है। ये चेतावनियाँ अभ्यास के लिए हैं।",
+      "durationMs": 4200,
+      "bytes": 25244,
+      "drc": true
+    },
+    {
+      "id": "sound_check",
+      "text": "ध्वनि जाँच। चेतावनी ऐसे सुनाई देगी।",
+      "durationMs": 3648,
+      "bytes": 21932,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_20",
+      "text": "घना कोहरा। सुरक्षित गति 20 किलोमीटर प्रति घंटा।",
+      "durationMs": 4224,
+      "bytes": 25388,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_30",
+      "text": "घना कोहरा। सुरक्षित गति 30 किलोमीटर प्रति घंटा।",
+      "durationMs": 4296,
+      "bytes": 25820,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_40",
+      "text": "घना कोहरा। सुरक्षित गति 40 किलोमीटर प्रति घंटा।",
+      "durationMs": 4416,
+      "bytes": 26540,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_50",
+      "text": "घना कोहरा। सुरक्षित गति 50 किलोमीटर प्रति घंटा।",
+      "durationMs": 4392,
+      "bytes": 26396,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_60",
+      "text": "घना कोहरा। सुरक्षित गति 60 किलोमीटर प्रति घंटा।",
+      "durationMs": 4320,
+      "bytes": 25964,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_70",
+      "text": "घना कोहरा। सुरक्षित गति 70 किलोमीटर प्रति घंटा।",
+      "durationMs": 4344,
+      "bytes": 26108,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_80",
+      "text": "घना कोहरा। सुरक्षित गति 80 किलोमीटर प्रति घंटा।",
+      "durationMs": 4344,
+      "bytes": 26108,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_90",
+      "text": "घना कोहरा। सुरक्षित गति 90 किलोमीटर प्रति घंटा।",
+      "durationMs": 4320,
+      "bytes": 25964,
+      "drc": true
+    },
+    {
+      "id": "fog_safe_speed_100",
+      "text": "घना कोहरा। सुरक्षित गति 100 किलोमीटर प्रति घंटा।",
+      "durationMs": 4416,
+      "bytes": 26540,
+      "drc": true
+    }
+  ]
+}

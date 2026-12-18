@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#F7F7F5" />
+    <meta name="color-scheme" content="light" />
+    <title>Kohra Kavach · Invisible brake lights for India's fog highways</title>
+    <meta
+      name="description"
+      content="When a vehicle stops in fog, every Kohra Kavach phone behind it on the same carriageway hears a warning in about a second, and every driver sees a physics-based safe speed for the fog."
+    />
+    <meta property="og:title" content="Kohra Kavach · कोहरा कवच" />
+    <meta property="og:description" content="Invisible brake lights for India's fog highways." />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <style>
+      html { background: #f7f7f5; }
+      html[data-boot='night'] { background: #05070a; }
+      .kk-boot { position: fixed; inset: 0; display: none; place-items: center; background: #f7f7f5; z-index: 100; }
+      html[data-boot='glow'] .kk-boot { display: grid; }
+      .kk-boot__glow {
+        width: min(72vmin, 620px); aspect-ratio: 1; border-radius: 50%;
+        background: radial-gradient(closest-side, rgba(252, 194, 2, 0.95), rgba(252, 194, 2, 0.6) 40%, rgba(252, 194, 2, 0.22) 72%, rgba(252, 194, 2, 0));
+      }
+      .kk-boot__pct {
+        position: absolute; font: 600 28px/1 system-ui, -apple-system, 'Segoe UI', sans-serif;
+        color: #4b5563; font-variant-numeric: tabular-nums; letter-spacing: -0.01em;
+      }
+    </style>
+    <script>
+      // Decide the boot screen before first paint: the fog-lamp preloader on the first landing
+      // visit of a session, a dark background for Drive mode if it was last in the night palette.
+      (function () {
+        try {
+          var d = document.documentElement;
+          var p = location.pathname;
+          if (p === '/' && !sessionStorage.getItem('kk.booted')) {
+            d.setAttribute('data-boot', 'glow');
+            var start = Date.now();
+            var tick = function () {
+              var el = document.getElementById('kk-boot-pct');
+              if (!el || d.getAttribute('data-boot') !== 'glow') return;
+              var pct = Math.min(60, Math.round(60 * (1 - Math.exp(-(Date.now() - start) / 500))));
+              el.textContent = pct + '%';
+              d.setAttribute('data-boot-pct', String(pct));
+              requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          } else if (p.indexOf('/drive') === 0 && localStorage.getItem('kk.drive.palette') === 'night') {
+            d.setAttribute('data-boot', 'night');
+          }
+        } catch (e) {
+          /* storage unavailable: plain boot */
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root">
+      <div class="kk-boot" aria-hidden="true">
+        <div class="kk-boot__glow"></div>
+        <span class="kk-boot__pct" id="kk-boot-pct">0%</span>
+      </div>
+    </div>
+    <noscript>Kohra Kavach needs JavaScript to run Drive mode and the live demo.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
