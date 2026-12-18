@@ -6,16 +6,21 @@
  * Wire-up: lazy route 'lab' -> (await import('./features/lab/LabPage')).LabPage
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Maximize2, Minimize2, Pause, Play, Sparkles } from 'lucide-react';
+import { motion } from 'motion/react';
 import { Badge } from '../../components/Badge';
+import { Button } from '../../components/Button';
 import { cn } from '../../lib/cn';
 import { useDocumentTitle, usePrefersReducedMotion } from '../../lib/hooks';
 import { ZERO_COUNTERS, countersAt, timeAtFraction } from './counters';
+import { AnimatedNumber } from './AnimatedNumber';
 import { ControlsPanel } from './ControlsPanel';
 import { Playback, type PlaybackRate } from './playback';
 import { PlaybackBar, type PlaybackUi } from './PlaybackBar';
 import { DEFAULT_SETTINGS, FRAME_DT_S, type LabSettings } from './protocol';
 import type { CameraMode } from './scene/LabCanvas';
 import { SplitScreen } from './SplitScreen';
+import { STORY_END_S, STORY_RATE, STORY_START_S, STORY_WALL_S, captionAt } from './story';
 import { useLabSim } from './useLabSim';
 
 const MonteCarloTab = lazy(() =>
@@ -45,7 +50,7 @@ export function LabPage() {
   const reduceMotion = usePrefersReducedMotion();
   const [tab, setTab] = useState<TabId>('sim');
   const [settings, setSettings] = useState<LabSettings>(DEFAULT_SETTINGS);
-  const [cameraMode, setCameraMode] = useState<CameraMode>('chase');
+  const [cameraMode, setCameraMode] = useState<CameraMode>('flyin');
   const [reveal, setReveal] = useState(false);
   const sim = useLabSim(settings);
 
@@ -68,20 +73,62 @@ export function LabPage() {
     });
   }, [playback]);
 
+  // The scripted story (for screen recording): cinema layout, fixed seed, simulated 8 s to 64 s at 1.4x.
+  const [story, setStory] = useState(false);
+  const [cinema, setCinema] = useState(false);
+  const [storyDone, setStoryDone] = useState(false);
+  const storyRequested = useRef(false);
+  const beginStory = useCallback(() => {
+    storyRequested.current = false;
+    setStoryDone(false);
+    setStory(true);
+    setCinema(true);
+    setTab('sim');
+    playback.setRate(STORY_RATE);
+    playback.seek(STORY_START_S);
+    playback.play();
+  }, [playback]);
+  const endStory = useCallback(() => {
+    storyRequested.current = false;
+    setStory(false);
+    setCinema(false);
+    setStoryDone(false);
+    playback.setRate(2);
+  }, [playback]);
+  useEffect(() => {
+    if (!story) return;
+    return playback.subscribe(() => {
+      if (playback.timeS >= STORY_END_S && playback.playing) {
+        playback.pause();
+        setStoryDone(true);
+      }
+    });
+  }, [story, playback]);
+  useEffect(() => {
+    if (!cinema) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') endStory();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [cinema, endStory]);
+
   // A finished run starts playback (or shows a static mid-pile-up frame for reduced motion).
   const startedRun = useRef(0);
   useEffect(() => {
     if (sim.status !== 'ready' || !sim.without || sim.runCount === startedRun.current) return;
     startedRun.current = sim.runCount;
     playback.setDuration((sim.without.frameCount - 1) * FRAME_DT_S);
-    if (reduceMotion) {
+    if (storyRequested.current) {
+      beginStory();
+    } else if (reduceMotion) {
       playback.pause();
       playback.seek(timeAtFraction(sim.without.collisions, 0.7) ?? 0);
     } else {
       playback.seek(0);
       playback.play();
     }
-  }, [sim.status, sim.without, sim.runCount, playback, reduceMotion]);
+  }, [sim.status, sim.without, sim.runCount, playback, reduceMotion, beginStory]);
 
   // The 3D views are unmounted off the Simulation tab: stop the clock too.
   useEffect(() => {
@@ -116,6 +163,38 @@ export function LabPage() {
 
   const openParams = useCallback(() => setTab('params'), []);
 
+  const playStory = useCallback(() => {
+    setTab('sim');
+    const isDefault = JSON.stringify(settings) === JSON.stringify(DEFAULT_SETTINGS);
+    if (isDefault && sim.status === 'ready') {
+      beginStory();
+    } else {
+      storyRequested.current = true;
+      if (!isDefault) setSettings(DEFAULT_SETTINGS);
+    }
+  }, [settings, sim.status, beginStory]);
+
+  const avoided = Math.max(0, cWithout.collisions - cWith.collisions);
+  const caption = story ? captionAt(ui.timeS) : null;
+
+  const split = (className?: string) => (
+    <SplitScreen
+      without={sim.without}
+      withKavach={sim.with}
+      cWithout={cWithout}
+      cWith={cWith}
+      playback={playback}
+      visibilityM={settings.visibilityM}
+      reveal={reveal}
+      cameraMode={cameraMode}
+      story={story}
+      busy={busy}
+      adoptionPct={Math.round(settings.adoption * 100)}
+      error={sim.error}
+      {...(className ? { className } : {})}
+    />
+  );
+
   return (
     <main
       id="main"
@@ -124,45 +203,62 @@ export function LabPage() {
       data-runtime={sim.runtime}
       data-time={ui.timeS.toFixed(1)}
       data-seed={settings.seed}
+      data-story={story ? (storyDone ? 'done' : 'playing') : 'off'}
+      data-cinema={cinema}
       className="mx-auto w-full max-w-[1520px] px-4 pb-16 pt-4 sm:px-6 lg:px-8"
     >
-      <header className="flex flex-wrap items-end justify-between gap-x-10 gap-y-4">
-        <div className="max-w-4xl">
+      <header className="grid items-end gap-x-8 gap-y-4 lg:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="max-w-3xl">
           <p className="label-caps flex items-center gap-2 text-ink-600">
-            <span aria-hidden className="size-1.5 bg-brand-500" />
-            Fog Lab
+            <span aria-hidden className="size-1.5 rounded-[1px] bg-brand-500" />
+            Fog Lab · Yamuna Expressway
           </p>
           <h1 className="display-tight mt-2 text-[30px] text-ink-900 sm:text-[38px] lg:text-[44px]">
             The same fog, twice. Once with Kohra Kavach.
           </h1>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <Button size="lg" onClick={playStory} data-testid="play-story">
+              <span className="inline-flex items-center gap-2">
+                <Sparkles className="size-5" aria-hidden />
+                Play the story
+              </span>
+            </Button>
+            <span className="text-[13.5px] text-ink-600">
+              A {Math.round(STORY_WALL_S)} s scripted run for recording. Press Esc to leave.
+            </span>
+          </div>
         </div>
         <div
           data-testid="headline"
           data-tone={headline.tone}
           aria-live="polite"
-          className="min-w-[260px] rounded-[6px] border border-mist-200 bg-white px-5 py-3 shadow-card"
+          className="glass glass-glow min-w-[280px] rounded-[18px] px-6 py-4"
         >
           <div className="flex items-center justify-between gap-3">
-            <span className="label-caps text-ink-600">Difference at this moment</span>
+            <span className="label-caps text-ink-600">Crashes avoided</span>
             <Badge kind="SIMULATED" />
           </div>
-          <div
-            data-testid="headline-text"
-            className={cn(
-              'tabular mt-0.5 text-[32px] font-medium leading-tight tracking-tight',
-              headline.tone === 'good'
-                ? 'text-safe-strong'
-                : headline.tone === 'bad'
-                  ? 'text-critical-strong'
-                  : 'text-ink-900',
-            )}
-          >
-            {headline.text}
+          <div className="mt-1 flex items-baseline gap-3">
+            <AnimatedNumber
+              value={avoided}
+              reduceMotion={reduceMotion}
+              testId="avoided"
+              className={cn(
+                'tabular text-[72px] font-semibold leading-none tracking-tight',
+                headline.tone === 'good' ? 'text-safe-strong' : 'text-ink-900',
+              )}
+            />
+            <span
+              data-testid="headline-text"
+              className="tabular text-[17px] font-medium text-ink-800"
+            >
+              {headline.text}
+            </span>
           </div>
           <button
             type="button"
             onClick={openParams}
-            className="mt-1 text-[13px] text-ink-600 underline decoration-mist-300 underline-offset-4 hover:text-brand-600"
+            className="mt-1 text-[13px] text-ink-600 underline decoration-ink-400/50 underline-offset-4 hover:text-brand-600"
           >
             Model parameters and sources
           </button>
@@ -172,7 +268,7 @@ export function LabPage() {
       <div
         role="tablist"
         aria-label="Fog Lab sections"
-        className="mt-3 flex gap-1 border-b border-mist-200"
+        className="mt-4 flex gap-1 border-b border-ink-900/10"
       >
         {TABS.map((t) => (
           <button
@@ -193,7 +289,7 @@ export function LabPage() {
             className={cn(
               'label-caps -mb-px min-h-11 border-b-2 px-4 transition-colors',
               tab === t.id
-                ? 'border-ink-900 text-ink-900'
+                ? 'border-brand-500 text-ink-900'
                 : 'border-transparent text-ink-600 hover:text-ink-900',
             )}
           >
@@ -203,21 +299,9 @@ export function LabPage() {
       </div>
 
       <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="mt-4">
-        {tab === 'sim' && (
+        {tab === 'sim' && !cinema && (
           <div className="flex flex-col gap-3">
-            <SplitScreen
-              without={sim.without}
-              withKavach={sim.with}
-              cWithout={cWithout}
-              cWith={cWith}
-              playback={playback}
-              visibilityM={settings.visibilityM}
-              reveal={reveal}
-              cameraMode={cameraMode}
-              busy={busy}
-              adoptionPct={Math.round(settings.adoption * 100)}
-              error={sim.error}
-            />
+            {split()}
             <PlaybackBar
               ui={ui}
               ready={ready}
@@ -237,6 +321,112 @@ export function LabPage() {
                 The simulation could not run: {sim.error}
               </p>
             )}
+          </div>
+        )}
+        {tab === 'sim' && cinema && (
+          <div
+            data-testid="cinema"
+            className="fixed inset-0 z-[70] flex flex-col gap-3 bg-gradient-to-br from-sky-mist via-[#f4f8ff] to-teal-mist p-3 sm:p-4"
+          >
+            <div className="flex items-center justify-between gap-4">
+              <p className="label-caps flex items-center gap-2 text-ink-800">
+                <span aria-hidden className="size-1.5 rounded-[1px] bg-brand-500" />
+                Kohra Kavach · Fog Lab · Yamuna Expressway
+              </p>
+              <div
+                className="glass flex items-center gap-4 rounded-[16px] px-5 py-2"
+                data-testid="cinema-avoided"
+              >
+                <span className="label-caps text-ink-600">Crashes avoided</span>
+                <AnimatedNumber
+                  value={avoided}
+                  reduceMotion={reduceMotion}
+                  className="tabular text-[56px] font-semibold leading-none text-safe-strong"
+                />
+                <Badge kind="SIMULATED" />
+              </div>
+              <button
+                type="button"
+                data-testid="exit-cinema"
+                onClick={endStory}
+                className="btn3d btn3d-glass inline-flex min-h-11 items-center gap-2 rounded-[10px] px-4 text-[14px] font-semibold"
+              >
+                <Minimize2 className="size-4" aria-hidden />
+                Exit (Esc)
+              </button>
+            </div>
+            <div className="relative min-h-0 flex-1">
+              {split('absolute inset-0')}
+              {caption && (
+                <motion.div
+                  key={caption.id}
+                  initial={{ opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.45 }}
+                  data-testid="story-caption"
+                  data-caption={caption.id}
+                  className="glass-dark pointer-events-none absolute bottom-28 left-1/2 w-[min(760px,88%)] -translate-x-1/2 rounded-[16px] px-6 py-4 text-white"
+                >
+                  <p className="text-[22px] font-semibold leading-snug">{caption.title}</p>
+                  <p className="mt-1 text-[16px] text-white/85">{caption.body}</p>
+                </motion.div>
+              )}
+              {storyDone && (
+                <div
+                  data-testid="story-result"
+                  className="glass-dark absolute left-1/2 top-1/2 flex w-[min(620px,90%)] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-3 rounded-[22px] px-8 py-7 text-center text-white"
+                >
+                  <p className="label-caps text-white/75">Same fog. Same seed. Simulated.</p>
+                  <p className="tabular text-[84px] font-semibold leading-none">{avoided}</p>
+                  <p className="text-[22px] font-medium">
+                    crashes avoided. {cWithout.vehiclesInvolved} vehicles involved without Kavach,{' '}
+                    {cWith.vehiclesInvolved} with it.
+                  </p>
+                  <div className="mt-2 flex gap-3">
+                    <Button onClick={beginStory} data-testid="story-replay">
+                      Replay the story
+                    </Button>
+                    <Button variant="secondary" onClick={endStory}>
+                      Back to the Lab
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="glass flex items-center gap-4 rounded-[16px] px-4 py-2">
+              <button
+                type="button"
+                aria-label={ui.playing ? 'Pause' : 'Play'}
+                data-testid="cinema-toggle"
+                onClick={() => playback.toggle()}
+                className="btn3d btn3d-glass inline-flex size-10 items-center justify-center rounded-[10px]"
+              >
+                {ui.playing ? (
+                  <Pause className="size-5" aria-hidden />
+                ) : (
+                  <Play className="size-5" aria-hidden />
+                )}
+              </button>
+              <div
+                className="h-2 flex-1 overflow-hidden rounded-full bg-ink-900/10"
+                role="progressbar"
+                aria-label="Story progress"
+                aria-valuemin={STORY_START_S}
+                aria-valuemax={STORY_END_S}
+                aria-valuenow={Math.round(Math.min(Math.max(ui.timeS, STORY_START_S), STORY_END_S))}
+              >
+                <div
+                  className="h-full bg-brand-500"
+                  style={{
+                    width: `${Math.min(100, Math.max(0, ((ui.timeS - STORY_START_S) / (STORY_END_S - STORY_START_S)) * 100))}%`,
+                  }}
+                />
+              </div>
+              <span className="tabular text-[13px] text-ink-600">
+                <Maximize2 className="mr-1 inline size-3.5" aria-hidden />
+                1080p ready
+              </span>
+            </div>
           </div>
         )}
         {tab === 'montecarlo' && (

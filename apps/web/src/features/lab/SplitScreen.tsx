@@ -18,6 +18,7 @@ interface PaneProps {
   visibilityM: number;
   reveal: boolean;
   cameraMode: CameraMode;
+  story: boolean;
   busy: boolean;
   adoptionPct: number;
   error: string | null;
@@ -63,6 +64,7 @@ function Pane({
   visibilityM,
   reveal,
   cameraMode,
+  story,
   busy,
   adoptionPct,
   error,
@@ -73,7 +75,7 @@ function Pane({
     <section
       aria-label={TITLE[side]}
       data-testid={`pane-${side}`}
-      className="relative isolate flex min-h-[340px] flex-col overflow-hidden rounded-[6px] border border-mist-200 bg-mist-100 shadow-card"
+      className="relative isolate flex min-h-[340px] flex-col overflow-hidden glass rounded-[18px]"
     >
       <div className="relative min-h-0 flex-1">
         {recording && webgl ? (
@@ -84,6 +86,7 @@ function Pane({
               visibilityM={visibilityM}
               reveal={reveal}
               cameraMode={cameraMode}
+              story={story}
               showWave={isWith && adoptionPct > 0}
               testId={`canvas-${side}`}
               label={`${TITLE[side]}: 3D traffic simulation in fog`}
@@ -125,7 +128,7 @@ function Pane({
       </div>
       <dl
         aria-label={`${TITLE[side]} counters`}
-        className="grid grid-cols-4 gap-3 border-t border-mist-200 bg-white px-4 py-3"
+        className="grid grid-cols-4 gap-3 border-t border-white/70 bg-white/60 px-4 py-3"
       >
         <Counter
           label="Collisions"
@@ -173,9 +176,11 @@ export function SplitScreen({
   visibilityM,
   reveal,
   cameraMode,
+  story,
   busy,
   adoptionPct,
   error,
+  className,
 }: {
   without: SideRecording | null;
   withKavach: SideRecording | null;
@@ -185,13 +190,20 @@ export function SplitScreen({
   visibilityM: number;
   reveal: boolean;
   cameraMode: CameraMode;
+  story: boolean;
   busy: boolean;
   adoptionPct: number;
   error: string | null;
+  className?: string;
 }) {
-  const common = { playback, visibilityM, reveal, cameraMode, busy, adoptionPct, error };
+  const common = { playback, visibilityM, reveal, cameraMode, story, busy, adoptionPct, error };
   return (
-    <div className="grid h-[clamp(400px,56dvh,620px)] gap-3 lg:grid-cols-2 max-lg:h-auto max-lg:grid-rows-[380px_380px]">
+    <div
+      className={cn(
+        'grid gap-3 lg:grid-cols-2 max-lg:grid-rows-[380px_380px]',
+        className ?? 'h-[clamp(400px,56dvh,620px)] max-lg:h-auto',
+      )}
+    >
       <Pane side="without" recording={without} counters={cWithout} {...common} />
       <Pane side="with" recording={withKavach} counters={cWith} {...common} />
     </div>

@@ -111,10 +111,11 @@ test.describe('fog lab', () => {
     await expect(page.getByTestId('camera-chase')).toHaveAttribute('aria-checked', 'true');
   });
 
-  test('Monte Carlo tab draws the impact curve (in-browser fallback without a backend)', async ({
+  test('Monte Carlo tab shows the real 16,800-run AWS result, and can recompute in the browser', async ({
     page,
   }) => {
-    // No backend: the same answer a fresh checkout gets before the first deploy.
+    test.setTimeout(150_000);
+    // No backend: the saved AWS result must still be there.
     await page.route('**/config.json', (route) =>
       route.fulfill({ status: 404, body: 'not found' }),
     );
@@ -123,18 +124,32 @@ test.describe('fog lab', () => {
     await expect(page.getByTestId('mc-aws-disabled')).toContainText('not configured');
     await expect(page.getByTestId('mc-run-aws')).toBeDisabled();
     const chart = page.getByTestId('mc-chart');
-    await expect(chart).toBeVisible({ timeout: 90_000 });
-    await expect(page.getByTestId('mc-source')).toHaveAttribute('data-source', 'browser');
-    await expect(page.getByTestId('mc-source')).toContainText('Computed in your browser');
-    await expect(chart).toHaveAttribute('data-series', '2');
-    await expect(chart).toHaveAttribute('data-points', '4');
+    await expect(chart).toBeVisible();
+    await expect(page.getByTestId('mc-source')).toHaveAttribute('data-source', 'aws');
+    await expect(page.getByTestId('mc-source')).toContainText(
+      '16,800 simulated pile-ups on AWS Step Functions',
+    );
+    await expect(page.getByTestId('mc-source')).toContainText('mc-202612181039-3effa0ce');
+    await expect(chart).toHaveAttribute('data-series', '4');
+    await expect(chart).toHaveAttribute('data-points', '7');
+    await expect(page.getByTestId('mc-headline')).toContainText('17.4');
+    await expect(page.getByTestId('mc-headline')).toContainText('1.46');
     await expect(chart.locator('.recharts-wrapper')).toBeVisible();
     await expect(page.getByTestId('mc-table')).toContainText('V = 30 m');
     if (shotDir) {
       mkdirSync(shotDir, { recursive: true });
       await page.waitForTimeout(2800);
-      await page.screenshot({ path: join(shotDir, 'lab-monte-carlo.png') });
+      await page.screenshot({ path: join(shotDir, 'v2-lab-monte-carlo.png') });
     }
+
+    // The same engine, a small grid, in a Web Worker.
+    await page.getByTestId('mc-source-browser').click();
+    await expect(page.getByTestId('mc-source')).toHaveAttribute('data-source', 'browser', {
+      timeout: 90_000,
+    });
+    await expect(page.getByTestId('mc-source')).toContainText('Computed in your browser');
+    await expect(chart).toHaveAttribute('data-series', '2');
+    await expect(chart).toHaveAttribute('data-points', '4');
   });
 
   /** A small valid MonteCarloAggregate for the mocked API (means fall with adoption). */
@@ -262,14 +277,14 @@ test.describe('fog lab', () => {
     await expect(page.getByTestId('mc-source')).toHaveAttribute('data-source', 'aws', {
       timeout: 30_000,
     });
-    await expect(page.getByTestId('mc-source')).toContainText('16,800 simulations on AWS');
+    await expect(page.getByTestId('mc-source')).toContainText(
+      '16,800 simulated pile-ups on AWS Step Functions',
+    );
     await expect(page.getByTestId('mc-chart')).toHaveAttribute('data-series', '2');
     expect(polls).toBeGreaterThan(1);
   });
 
-  test('Monte Carlo keeps the in-browser chart when the AWS result is missing', async ({
-    page,
-  }) => {
+  test('Monte Carlo keeps the saved AWS chart when a new run is refused', async ({ page }) => {
     const apiBase = 'https://api.test.invalid';
     await page.route('**/config.json', (route) =>
       route.fulfill({
@@ -308,9 +323,10 @@ test.describe('fog lab', () => {
     await page.getByTestId('mc-run-aws').click();
     await expect(page.getByTestId('mc-aws-unavailable')).toContainText('needs a valid demo key');
     await expect(page.getByTestId('mc-aws-unavailable')).toContainText(
-      'Showing the in-browser result',
+      'Showing the saved AWS result',
     );
-    await expect(page.getByTestId('mc-source')).toHaveAttribute('data-source', 'browser');
+    await expect(page.getByTestId('mc-source')).toHaveAttribute('data-source', 'aws');
+    await expect(page.getByTestId('mc-chart')).toHaveAttribute('data-series', '4');
   });
 
   test('Parameters & Sources lists the registry and filters it', async ({ page }) => {
@@ -343,21 +359,44 @@ test.describe('fog lab', () => {
     expect(await num(page, 'without-collisions')).toBeGreaterThan(0);
   });
 
-  test('screenshot: split screen mid pile-up', async ({ page }) => {
-    test.skip(!shotDir, 'set KK_SHOT_DIR to capture screenshots');
-    mkdirSync(shotDir!, { recursive: true });
+  test('Play the story: cinema layout, captions in order, then the result', async ({ page }) => {
     await ready(page);
-    await page.getByTestId('play-toggle').click();
-    const events = await page.getByTestId('scrub').getAttribute('max');
-    expect(events).not.toBeNull();
-    await page.getByTestId('scrub').fill('40');
-    await page.waitForTimeout(1500);
-    await page.screenshot({ path: join(shotDir!, 'lab-split-screen.png') });
-    await page.getByTestId('reveal-fog').check();
-    await page.waitForTimeout(800);
-    await page.screenshot({ path: join(shotDir!, 'lab-split-screen-reveal.png') });
-    await page.getByTestId('camera-orbit').click();
-    await page.waitForTimeout(800);
-    await page.screenshot({ path: join(shotDir!, 'lab-split-screen-orbit.png') });
+    await page.getByTestId('play-story').click();
+    await expect(page.getByTestId('lab-page')).toHaveAttribute('data-story', 'playing');
+    await expect(page.getByTestId('cinema')).toBeVisible();
+    await expect(page.getByTestId('story-caption')).toHaveAttribute('data-caption', 'fog');
+    await expect(page.getByTestId('story-caption')).toContainText('Dense fog');
+    await expect(page.getByTestId('story-caption')).toHaveAttribute('data-caption', 'truck', {
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId('story-caption')).toHaveAttribute('data-caption', 'impact', {
+      timeout: 15_000,
+    });
+    if (shotDir) {
+      mkdirSync(shotDir, { recursive: true });
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await expect(page.getByTestId('story-caption')).toHaveAttribute('data-caption', 'wave', {
+        timeout: 25_000,
+      });
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: join(shotDir, 'v2-lab-story.png') });
+    }
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('lab-page')).toHaveAttribute('data-story', 'off');
+    await expect(page.getByTestId('cinema')).toHaveCount(0);
+  });
+
+  test('crashes avoided counter and camera presets', async ({ page }) => {
+    await ready(page);
+    for (const id of ['flyin', 'chase', 'overhead', 'orbit']) {
+      await page.getByTestId(`camera-${id}`).click();
+      await expect(page.getByTestId(`camera-${id}`)).toHaveAttribute('aria-checked', 'true');
+    }
+    await seekToEnd(page);
+    const avoided = Number(await page.getByTestId('avoided').getAttribute('data-value'));
+    expect(avoided).toBe(
+      (await num(page, 'without-collisions')) - (await num(page, 'with-collisions')),
+    );
+    expect(avoided).toBeGreaterThan(8);
   });
 });

@@ -96,3 +96,36 @@ export function formatPercentChange(x: number | null): string {
 export function totalRuns(configs: readonly ConfigAggregate[]): number {
   return configs.reduce((s, c) => s + c.runs, 0);
 }
+
+export interface HeadlineStat {
+  readonly visibilityM: number;
+  readonly density: number;
+  readonly from: number;
+  readonly to: number;
+  readonly fromCi: readonly [number, number];
+  readonly toCi: readonly [number, number];
+  readonly relativeChange: number | null;
+}
+
+/** Collisions per run at 0% vs the highest adoption, for the thickest fog in the grid at one density. */
+export function headlineStat(agg: MonteCarloAggregate, density = 20): HeadlineStat | null {
+  const at = agg.configs.filter((c) => c.densityVehPerKmPerLane === density);
+  if (at.length === 0) return null;
+  const v = Math.min(...at.map((c) => c.visibilityM));
+  const row = at.filter((c) => c.visibilityM === v).sort((a, b) => a.adoption - b.adoption);
+  const first = row[0];
+  const last = row[row.length - 1];
+  const f = first?.metrics.collisions;
+  const l = last?.metrics.collisions;
+  if (!first || !last || first === last || !f || !l || f.mean === null || l.mean === null)
+    return null;
+  return {
+    visibilityM: v,
+    density,
+    from: f.mean,
+    to: l.mean,
+    fromCi: [f.ciLow ?? f.mean, f.ciHigh ?? f.mean],
+    toCi: [l.ciLow ?? l.mean, l.ciHigh ?? l.mean],
+    relativeChange: f.mean === 0 ? null : l.mean / f.mean - 1,
+  };
+}

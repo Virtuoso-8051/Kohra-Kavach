@@ -65,9 +65,12 @@ describe('Amplify hosting rules', () => {
   });
 
   it('renders valid, quoted custom header YAML', () => {
-    expect(customHeadersYaml([{ key: 'X-A', value: "it's" }])).toBe(
-      "customHeaders:\n  - pattern: '**'\n    headers:\n      - key: 'X-A'\n        value: 'it''s'\n",
-    );
+    const yaml = customHeadersYaml([{ key: 'X-A', value: "it's" }]);
+    expect(yaml.startsWith("customHeaders:\n  - pattern: '**'\n    headers:\n      - key: 'X-A'\n        value: 'it''s'\n")).toBe(true);
+    // The app shell must always revalidate so a reload picks up new deploys.
+    expect(yaml).toContain("pattern: '/index.html'");
+    expect(yaml).toContain("pattern: '/sw.js'");
+    expect(yaml).toContain("value: 'no-cache, no-store, must-revalidate'");
   });
 });
 

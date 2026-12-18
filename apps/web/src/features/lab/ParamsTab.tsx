@@ -31,7 +31,7 @@ export function ParamsTab({ initialQuery = '' }: { initialQuery?: string }) {
     <section
       aria-label="Parameters and sources"
       data-testid="params-tab"
-      className="rounded-[6px] border border-mist-200 bg-white p-4 shadow-card sm:p-5"
+      className="glass rounded-[16px] p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -59,7 +59,7 @@ export function ParamsTab({ initialQuery = '' }: { initialQuery?: string }) {
             placeholder="reaction, braking, Green 2000, IDM"
             value={filter.query}
             onChange={(e) => setFilter({ ...filter, query: e.currentTarget.value })}
-            className="mt-1 min-h-11 w-full rounded-[2px] border border-mist-300 bg-white px-3 text-[15px] text-ink-900"
+            className="mt-1 min-h-11 w-full rounded-[10px] border border-ink-900/20 bg-white/70 px-3 text-[15px] text-ink-900"
           />
         </div>
         <div>
@@ -71,7 +71,7 @@ export function ParamsTab({ initialQuery = '' }: { initialQuery?: string }) {
             data-testid="params-group"
             value={filter.group}
             onChange={(e) => setFilter({ ...filter, group: e.currentTarget.value })}
-            className="mt-1 min-h-11 w-full rounded-[2px] border border-mist-300 bg-white px-2 text-[15px] text-ink-900"
+            className="mt-1 min-h-11 w-full rounded-[10px] border border-ink-900/20 bg-white/70 px-2 text-[15px] text-ink-900"
           >
             <option value="all">All groups</option>
             {groups.map((g) => (
@@ -92,7 +92,7 @@ export function ParamsTab({ initialQuery = '' }: { initialQuery?: string }) {
             onChange={(e) =>
               setFilter({ ...filter, kind: e.currentTarget.value as ParamFilter['kind'] })
             }
-            className="mt-1 min-h-11 w-full rounded-[2px] border border-mist-300 bg-white px-2 text-[15px] text-ink-900"
+            className="mt-1 min-h-11 w-full rounded-[10px] border border-ink-900/20 bg-white/70 px-2 text-[15px] text-ink-900"
           >
             <option value="ALL">All kinds</option>
             {PROVENANCE_KINDS.map((k) => (

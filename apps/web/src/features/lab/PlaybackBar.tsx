@@ -1,4 +1,14 @@
-import { Eye, Orbit, Pause, Play, RotateCcw, SkipForward, Video } from 'lucide-react';
+import {
+  Eye,
+  Orbit,
+  Pause,
+  Play,
+  Plane,
+  RotateCcw,
+  ScanLine,
+  SkipForward,
+  Video,
+} from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { PLAYBACK_RATES, type PlaybackRate } from './playback';
 import type { CameraMode } from './scene/LabCanvas';
@@ -7,7 +17,7 @@ export interface PlaybackUi {
   timeS: number;
   durationS: number;
   playing: boolean;
-  rate: PlaybackRate;
+  rate: number;
 }
 
 function formatClock(s: number): string {
@@ -41,10 +51,8 @@ function IconButton({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        'inline-flex size-11 items-center justify-center rounded-[2px] border transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-        active
-          ? 'border-ink-900 bg-ink-900 text-white'
-          : 'border-mist-300 bg-white text-ink-900 hover:border-ink-900',
+        'btn3d btn3d-glass inline-flex size-11 items-center justify-center rounded-[10px] disabled:cursor-not-allowed disabled:opacity-40',
+        active && 'ring-2 ring-brand-500',
       )}
     >
       {children}
@@ -82,7 +90,7 @@ export function PlaybackBar({
     <div
       role="group"
       aria-label="Playback"
-      className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-[6px] border border-mist-200 bg-white px-4 py-3 shadow-card"
+      className="flex flex-wrap items-center gap-x-4 gap-y-3 glass rounded-[16px] px-4 py-3"
     >
       <div className="flex items-center gap-2">
         <IconButton
@@ -113,7 +121,7 @@ export function PlaybackBar({
       <div
         role="radiogroup"
         aria-label="Playback speed"
-        className="flex overflow-hidden rounded-[2px] border border-ink-900"
+        className="flex overflow-hidden rounded-[10px] border border-ink-900/70 bg-white/60"
       >
         {PLAYBACK_RATES.map((r) => (
           <button
@@ -125,7 +133,7 @@ export function PlaybackBar({
             onClick={() => onRate(r)}
             className={cn(
               'tabular min-h-11 min-w-12 px-3 text-[14px] font-medium transition-colors',
-              ui.rate === r ? 'bg-ink-900 text-white' : 'bg-white text-ink-900 hover:bg-mist-100',
+              ui.rate === r ? 'bg-ink-900 text-white' : 'text-ink-900 hover:bg-white/80',
             )}
           >
             {r}×
@@ -157,11 +165,13 @@ export function PlaybackBar({
       <div
         role="radiogroup"
         aria-label="Camera"
-        className="flex overflow-hidden rounded-[2px] border border-ink-900"
+        className="flex overflow-hidden rounded-[10px] border border-ink-900/70 bg-white/60"
       >
         {(
           [
+            ['flyin', 'Fly-in', Plane],
             ['chase', 'Chase', Video],
+            ['overhead', 'Overhead', ScanLine],
             ['orbit', 'Orbit', Orbit],
           ] as const
         ).map(([id, label, Icon]) => (

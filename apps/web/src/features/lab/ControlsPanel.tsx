@@ -21,7 +21,7 @@ export function ControlsPanel({
     <section
       aria-label="Simulation controls"
       data-testid="controls"
-      className="rounded-[6px] border border-mist-200 bg-white p-4 shadow-card sm:p-5"
+      className="glass rounded-[16px] p-4 sm:p-5"
     >
       <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2 xl:grid-cols-5">
         <div>
@@ -84,13 +84,13 @@ export function ControlsPanel({
                 const n = Math.floor(Number(e.currentTarget.value));
                 if (Number.isFinite(n) && n >= 0 && n <= 999999) set('seed', n);
               }}
-              className="tabular min-h-11 w-full min-w-0 rounded-[2px] border border-mist-300 bg-white px-3 text-[15px] text-ink-900"
+              className="tabular min-h-11 w-full min-w-0 rounded-[10px] border border-ink-900/20 bg-white/70 px-3 text-[15px] text-ink-900"
             />
             <button
               type="button"
               data-testid="new-seed"
               onClick={() => set('seed', Math.floor(Math.random() * 10000))}
-              className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-[2px] border border-ink-900 bg-white px-3 text-[14px] font-medium text-ink-900 hover:bg-mist-100"
+              className="inline-flex min-h-11 shrink-0 items-center gap-2 btn3d btn3d-glass rounded-[10px] px-3 text-[14px] font-medium text-ink-900"
             >
               <Dices className="size-4" aria-hidden />
               New seed
