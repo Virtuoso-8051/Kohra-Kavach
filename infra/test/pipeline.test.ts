@@ -94,6 +94,7 @@ describe('KkPipeline', () => {
     t.hasResourceProperties('AWS::Lambda::EventSourceMapping', {
       MaximumBatchingWindowInSeconds: 1,
       StartingPosition: 'LATEST',
+      MaximumRecordAgeInSeconds: 300,
       BisectBatchOnFunctionError: true,
       FilterCriteria: { Filters: [{ Pattern: JSON.stringify({ data: { kkTopic: [{ prefix: 'kk/v1/tel/' }] } }) }] },
     });
