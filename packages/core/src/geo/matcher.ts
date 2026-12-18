@@ -9,7 +9,8 @@
  *    this is what keeps the opposite carriageway (and a crossing flyover) from ever matching.
  *  - Transition: same carriageway: log p = -|(s_j - s_i) - d_gc| / beta, where the route distance
  *    is the signed chainage difference (moving against a carriageway's direction is penalised);
- *    different carriageway: log p = -cwSwitchPenaltyNats.
+ *    different carriageway: log p = -cwSwitchPenaltyNats (plus cwHoldNoHeadingNats when the fix has
+ *    no reliable heading: a stopped vehicle cannot change carriageway).
  *  - Viterbi (max-product) picks the state; the forward pass (sum-product) gives matchConf as the
  *    posterior probability of the chosen carriageway times an on-road probability for the distance.
  *  - Fixed lag: smoothed() returns the best path's state viterbiLagSamples fixes back.
@@ -118,6 +119,9 @@ export class MapMatcher {
     const logAlpha = new Array<number>(n).fill(0);
     if (linked && prev) {
       const dGc = haversineM(prev.lat, prev.lon, fix.lat, fix.lon, this.p.earthRadiusM);
+      // Without a reliable heading there is no evidence of direction: hold the carriageway.
+      const switchPenalty =
+        this.p.cwSwitchPenaltyNats + (this.reliableHeading(fix) === null ? this.p.cwHoldNoHeadingNats : 0);
       for (let j = 0; j < n; j++) {
         const cj = cands[j]!;
         let bestScore = Number.NEGATIVE_INFINITY;
@@ -128,7 +132,7 @@ export class MapMatcher {
           const logT =
             ci.cwIndex === cj.cwIndex
               ? -Math.abs(cj.proj.chainageM - ci.proj.chainageM - dGc) / this.p.betaM
-              : -this.p.cwSwitchPenaltyNats;
+              : -switchPenalty;
           const score = prev.delta[i]! + logT;
           if (score > bestScore) {
             bestScore = score;

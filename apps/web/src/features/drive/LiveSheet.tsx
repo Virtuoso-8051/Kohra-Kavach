@@ -1,5 +1,5 @@
 import { Play, TriangleAlert } from 'lucide-react';
-import { useEffect, useMemo } from 'react';
+import { useEffect } from 'react';
 import { cn } from '../../lib/cn';
 import type { WakeLockState } from '../../lib/hooks';
 import { t, type Lang } from '../../lib/i18n';
@@ -93,22 +93,6 @@ export function LiveSheet({
     if (index) void selectCorridor({ corridor: settings.corridor });
   }, [index, settings.corridor, hasFix]);
 
-  const cwOptions = useMemo(
-    () => [
-      { value: 'auto', label: 'Automatic' },
-      ...(corridor?.carriageways.map((c) => ({ value: c.id, label: c.towards })) ?? []),
-    ],
-    [corridor],
-  );
-  useEffect(() => {
-    if (
-      corridor &&
-      settings.cw !== 'auto' &&
-      !corridor.carriageways.some((c) => c.id === settings.cw)
-    )
-      settings.set({ cw: 'auto' });
-  }, [corridor, settings]);
-
   const starting = phase === 'starting';
   return (
     <Sheet
@@ -149,7 +133,7 @@ export function LiveSheet({
         legend="Road"
         name="corridor"
         value={settings.corridor}
-        onChange={(v) => settings.set({ corridor: v, cw: 'auto' })}
+        onChange={(v) => settings.set({ corridor: v })}
         options={[
           {
             value: 'auto',
@@ -159,13 +143,6 @@ export function LiveSheet({
         ]}
       />
       {corridorError && <p className="mb-3 text-[14px] text-d-critical">{corridorError}</p>}
-      <Choice
-        legend="Direction"
-        name="cw"
-        value={settings.cw}
-        onChange={(v) => settings.set({ cw: v })}
-        options={cwOptions}
-      />
       <Choice
         legend="Mode"
         name="mode"

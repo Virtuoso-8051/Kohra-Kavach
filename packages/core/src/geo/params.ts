@@ -81,7 +81,18 @@ export const GEO_PARAMS = defineParams('geo', {
     provenance: {
       kind: 'ENGINEERING',
       ref: 'W3C Geolocation API: heading is null when the device is stationary',
-      note: 'Doppler course error is about sigma_speed / v radians: 0.3 m/s / 1 m/s = 17° (1 sigma), so the 60° gate is > 3 sigma even at walking pace (needed for the walking test).',
+      note: 'Doppler course error is about sigma_speed / v radians: 0.3 m/s / 1 m/s = 17° (1 sigma), so the 60° gate is > 3 sigma even at walking pace. MEASURED on the 18 Dec field walk (Chrome Android): headings were consistent at >= 1 m/s, random at 0.1-0.35 m/s, and at 0.6-0.9 m/s they swung by 90-150° whenever a walker slowed and turned to look back (a lower threshold flipped a stopping walker onto the opposite carriageway). Below the threshold cwHoldNoHeadingNats keeps the carriageway.',
+    },
+  },
+  cwHoldNoHeadingNats: {
+    value: 10_000,
+    unit: 'nats',
+    description: 'Extra penalty for switching carriageway on a fix without a reliable heading (stationary or very slow): effectively a hard hold.',
+    range: [0, 1_000_000],
+    provenance: {
+      kind: 'ENGINEERING',
+      ref: 'Kohra Kavach design',
+      note: 'A vehicle cannot change carriageway without moving, so distance evidence alone (lateral GPS error, a pedestrian on the shoulder) must not flip it across the median. Field walk 18 Dec: a stopped phone flipped from nb to sb after ~10 s and saw the other direction\'s hazards. Any finite soft penalty is eventually outweighed by persistent distance evidence (about 9 nats per fix for a fix 22 m from one line and 3 m from the other), so the hold is hard; with a reliable heading the gate still switches at once, and if only the other carriageway has candidates it is still chosen.',
     },
   },
   cwSwitchPenaltyNats: {
@@ -249,3 +260,14 @@ export type GeoParams = ReturnType<typeof geoParams>;
 export function geoParams(overrides: Parameters<typeof valuesOf<typeof GEO_PARAMS>>[1] = {}) {
   return valuesOf(GEO_PARAMS, overrides);
 }
+
+/**
+ * WALKING TEST (labelled demo): pedestrians walk on the shoulder or the far side of a divided road,
+ * well away from their carriageway's centreline (MEASURED on the 18 Dec field walk: 17-18 m from
+ * the OSM line while walking the right way). With the car value (6 m) the match stayed on the right
+ * carriageway (heading gate) but its confidence fell to about 0.35, below detect.stopMinMatchConf,
+ * so the leader's stop was never reported. Not for real driving.
+ */
+export const WALKING_TEST_GEO_OVERRIDES = Object.freeze({
+  sigmaZM: 12,
+} satisfies NonNullable<Parameters<typeof geoParams>[0]>);

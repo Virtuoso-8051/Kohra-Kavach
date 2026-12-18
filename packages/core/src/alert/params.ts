@@ -149,3 +149,16 @@ export type AlertParams = ReturnType<typeof alertParams>;
 export function alertParams(overrides: Parameters<typeof valuesOf<typeof ALERT_PARAMS>>[1] = {}) {
   return valuesOf(ALERT_PARAMS, overrides);
 }
+
+/**
+ * WALKING TEST (plan M3, labelled demo): two people walking on the filming road, the leader stops
+ * and the follower must be warned. The registry values are car-scale (a 300 m warning margin, no
+ * alert below 1 m/s); at walking pace (0.7-1.3 m/s, MEASURED on the 18 Dec field walk) the follower
+ * would mostly get only the silent ADVISORY. Not for real driving.
+ */
+export const WALKING_TEST_ALERT_OVERRIDES = Object.freeze({
+  minAlertSpeedMps: 0.3,
+  warningHorizonS: 30,
+  warningMarginM: 50,
+  criticalMarginM: 15,
+} satisfies NonNullable<Parameters<typeof alertParams>[0]>);

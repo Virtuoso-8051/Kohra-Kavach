@@ -111,15 +111,9 @@ test.describe('drive mode (demo feed)', () => {
     await page.goto('/drive');
     await page.getByTestId('lang-hi').click();
     await expect(page.getByTestId('drive-start')).toContainText('डेमो ड्राइव शुरू करें');
-    await expect(page.getByTestId('fog-report')).toContainText('यहाँ घना कोहरा');
+    await expect(page.getByTestId('source-live')).toContainText('लाइव');
     await page.getByTestId('lang-en').click();
     await expect(page.getByTestId('drive-start')).toContainText('Start demo drive');
-  });
-
-  test('"Dense fog here" confirms the report', async ({ page }) => {
-    await page.goto('/drive');
-    await page.getByTestId('fog-report').click();
-    await expect(page.getByTestId('toast')).toContainText('Dense fog noted');
   });
 
   test('the palette button switches to the night palette and back to day', async ({ page }) => {

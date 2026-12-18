@@ -13,6 +13,7 @@
  */
 import {
   AlertStateMachine,
+  WALKING_TEST_ALERT_OVERRIDES,
   alertParams,
   evaluateHazardsAhead,
   hazardFromReport,
@@ -29,7 +30,14 @@ import {
   detectParams,
   type HazardEvent,
 } from '@kk/core/detect';
-import { carriagewayOf, lastBand, projectToPolyline, type MatchResult } from '@kk/core/geo';
+import {
+  WALKING_TEST_GEO_OVERRIDES,
+  carriagewayOf,
+  geoParams,
+  lastBand,
+  projectToPolyline,
+  type MatchResult,
+} from '@kk/core/geo';
 import {
   FogState,
   HazardBand,
@@ -62,6 +70,11 @@ export function detectParamsFor(mode: LiveMode) {
   return detectParams();
 }
 
+/** Alert parameters per mode: walking pace needs the labelled walking-test override set. */
+export function alertParamsFor(mode: LiveMode) {
+  return mode === 'WALKING' ? alertParams(WALKING_TEST_ALERT_OVERRIDES) : alertParams();
+}
+
 export const LIVE_TUNING = {
   /**
    * A raw report (FAST path) stays an alert source this long after it arrived unless a fused
@@ -79,6 +92,18 @@ export const LIVE_TUNING = {
   reportQueueMaxAgeMs: 60_000,
   /** CONFIRM latency is measured only for updates this fresh (a retained snapshot is not a latency). */
   confirmLatencyMaxMs: 30_000,
+  /**
+   * A hazard within this distance of one of my own reports (or created by one) is a queue I am
+   * part of: never alert on it (field walk 18 Dec: the lead was warned about its own stop).
+   */
+  ownSpotM: 30,
+  ownSpotMemoryMs: 600_000,
+  /**
+   * A hazard tail closer than my GPS accuracy (clamped to this range) is at my position: I am in
+   * it or passing it, so it is not "ahead".
+   */
+  selfRadiusMinM: 8,
+  selfRadiusMaxM: 15,
   /** Fog mode turns on below this visibility (plan §6.6). */
   fogModeBelowM: 1_000,
 } as const;
@@ -166,13 +191,23 @@ export class HazardBook {
       if (!this.firstSeen.has(h.hazardId)) this.firstSeen.set(h.hazardId, nowMs);
   }
 
-  list(nowMs: number): BookHazard[] {
+  /**
+   * Hazards to evaluate. `isOwn` marks fused hazards this phone is part of: they are not returned,
+   * but still cover raw reports (I am in that queue). A CANDIDATE whose last report is older than
+   * the fast-path lifetime is stale (e.g. left over from an earlier take): ignored entirely.
+   */
+  list(nowMs: number, isOwn: (h: HazardState) => boolean = () => false): BookHazard[] {
     const fused: HazardState[] = [];
     for (const hs of this.bands.values())
-      for (const h of hs) if (h.expiresMs > nowMs) fused.push(h);
+      for (const h of hs) {
+        if (h.expiresMs <= nowMs) continue;
+        if (h.status === 'CANDIDATE' && nowMs - h.lastReportTDetectMs > LIVE_TUNING.fastHazardTtlMs)
+          continue;
+        fused.push(h);
+      }
     const out: BookHazard[] = [];
     for (const h of fused) {
-      if (h.status === 'CLEARED') continue;
+      if (h.status === 'CLEARED' || isOwn(h)) continue;
       out.push({
         like: h,
         kind: h.kinds[0] ?? 'STOPPED',
@@ -237,6 +272,8 @@ export class LivePipeline {
   private readonly subs = new Map<string, () => void>();
   private readonly seenRep = new RecentKeys();
   private readonly seenConfirm = new RecentKeys();
+  private readonly ownIds = new Set<string>();
+  private ownSpots: Array<{ cw: string; chainageM: number; tMs: number }> = [];
   private fogOff: (() => void) | null = null;
   private fog: FogState | null = null;
   private lastFix: RecGpsLine | null = null;
@@ -274,13 +311,14 @@ export class LivePipeline {
     this.o = o;
     this.now = o.now ?? (() => Date.now());
     this.startedMs = this.now();
-    this.params = o.alertParams ?? alertParams();
+    this.params = o.alertParams ?? alertParamsFor(o.mode);
     this.machine = new AlertStateMachine(this.params);
     this.detector = new HazardEventDetector({
       clock: () => Math.round(o.clock.serverNow()),
       newId: o.newId,
       params: detectParamsFor(o.mode),
       corridor: o.corridor,
+      ...(o.mode === 'WALKING' ? { geoParams: geoParams(WALKING_TEST_GEO_OVERRIDES) } : {}),
     });
     this.fogOff = o.transport.subscribe(topics.fog(o.corridor.id), FogState, (f) => {
       if (f.corridor === o.corridor.id) this.fog = f;
@@ -350,7 +388,30 @@ export class LivePipeline {
       chainageNow = clamp(pos.chainageM + (speed * ageMs) / 1000, 0, cw?.lengthM ?? Infinity);
     }
 
-    const hazards = this.book.list(serverMs);
+    this.ownSpots = this.ownSpots.filter((o) => nowMs - o.tMs <= LIVE_TUNING.ownSpotMemoryMs);
+    const isOwn = (h: HazardState) =>
+      this.ownIds.has(h.lastEventId) ||
+      this.ownSpots.some(
+        (o) =>
+          o.cw === h.cw &&
+          o.chainageM >= h.tailChainageM - LIVE_TUNING.ownSpotM &&
+          o.chainageM <= h.headChainageM + LIVE_TUNING.ownSpotM,
+      );
+    const selfR = clamp(
+      this.lastFix?.accuracyM ?? LIVE_TUNING.selfRadiusMaxM,
+      LIVE_TUNING.selfRadiusMinM,
+      LIVE_TUNING.selfRadiusMaxM,
+    );
+    const hazards = this.book
+      .list(serverMs, isOwn)
+      .filter(
+        (h) =>
+          !pos ||
+          chainageNow === null ||
+          h.like.cw !== pos.cw ||
+          h.like.tailChainageM - chainageNow > selfR ||
+          h.like.tailChainageM - chainageNow <= 0,
+      );
     this.s.hazardsKnown = hazards.length;
     const ev = evaluateHazardsAhead(
       { cw: pos?.cw ?? '', chainageM: chainageNow ?? 0, speedMps: speed },
@@ -650,6 +711,8 @@ export class LivePipeline {
       return;
     }
     this.s.lastDetect = { kind: ev.kind, tMs: this.now(), published: true };
+    this.ownIds.add(report.eventId);
+    this.ownSpots.push({ cw: report.cw, chainageM: report.chainageM, tMs: this.now() });
     this.queue.push({
       topic: topics.rep(report.corridor, report.cw, report.band),
       report,
