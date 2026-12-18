@@ -31,6 +31,9 @@ export const TTL_ATTRIBUTE = 'expiresAt';
 /** Recordings are kept 30 days after upload (plan §6.11), then deleted by S3. */
 export const RECORDINGS_RETENTION_DAYS = 30;
 
+/** Monte Carlo item lists and Map Run result files expire with the Runs rows (plan §7: 7 days). */
+export const MONTE_CARLO_SCRATCH_DAYS = 7;
+
 export class DataStack extends Stack {
   readonly tables: KkTables;
   readonly assets: Bucket;
@@ -79,7 +82,11 @@ export class DataStack extends Stack {
     };
 
     this.assets = privateBucket('Assets', {
-      lifecycleRules: [{ id: 'abort-incomplete-uploads', abortIncompleteMultipartUploadAfter: Duration.days(1) }],
+      lifecycleRules: [
+        { id: 'abort-incomplete-uploads', abortIncompleteMultipartUploadAfter: Duration.days(1) },
+        // Monte Carlo intermediates (item lists, Map Run results); results/ stay for the demo.
+        { id: `expire-montecarlo-intermediates-${MONTE_CARLO_SCRATCH_DAYS}-days`, prefix: 'montecarlo/', expiration: Duration.days(MONTE_CARLO_SCRATCH_DAYS) },
+      ],
     });
 
     this.recordings = privateBucket('Recordings', {

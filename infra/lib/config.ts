@@ -18,6 +18,7 @@ export const STACK_IDS = {
   web: 'KkWeb',
   api: 'KkApi',
   pipeline: 'KkPipeline',
+  workflows: 'KkWorkflows',
 } as const;
 
 /** S3 key prefix of flight-recorder chunks (plan §6.11); the Lambda receives it as RECORDINGS_PREFIX. */
@@ -33,6 +34,13 @@ export interface KkConfig {
   devOrigins: string[];
   /** HTTP referrers allowed to use the Amazon Location API key. */
   mapReferers: string[];
+  /**
+   * Optional hex SHA-256 of the demo key for POST /v1/montecarlo and /v1/scenarios (header
+   * x-kk-demo-key). Only the hash is configured, never the key. Unset = routes open (throttled).
+   */
+  demoKeySha256?: string;
+  /** Account Lambda concurrency quota (Service Quotas L-B99A9384); sizes the Distributed Map. */
+  lambdaConcurrencyQuota: number;
 }
 
 export function readConfig(app: App): KkConfig {
@@ -41,6 +49,8 @@ export function readConfig(app: App): KkConfig {
     region: contextString(app, 'kk:region', /^[a-z]{2}(-[a-z]+)+-\d$/),
     devOrigins: contextList(app, 'kk:devOrigins', /^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/),
     mapReferers: contextList(app, 'kk:mapReferers', /^[\w!$&()*+,./:;=?@`-]{1,253}$/),
+    ...optionalDemoKey(app),
+    lambdaConcurrencyQuota: optionalPositiveInt(app, 'kk:lambdaConcurrencyQuota', 10),
   };
 }
 
@@ -75,4 +85,21 @@ function contextList(app: App, key: string, pattern: RegExp): string[] {
     throw new Error(`cdk.json context "${key}" must be a non-empty list of strings matching ${pattern}`);
   }
   return value as string[];
+}
+
+function optionalDemoKey(app: App): { demoKeySha256?: string } {
+  const value: unknown = app.node.tryGetContext('kk:demoKeySha256');
+  if (value === undefined || value === null || value === '') return {};
+  if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value)) {
+    throw new Error('cdk.json context "kk:demoKeySha256" must be 64 lowercase hex characters (SHA-256 of the demo key)');
+  }
+  return { demoKeySha256: value };
+}
+
+function optionalPositiveInt(app: App, key: string, fallback: number): number {
+  const value: unknown = app.node.tryGetContext(key);
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = typeof value === 'string' ? Number(value) : value;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) throw new Error(`cdk.json context "${key}" must be a positive integer`);
+  return n;
 }

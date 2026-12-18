@@ -79,16 +79,25 @@ describe('deployment config', () => {
       region: 'ap-south-1',
       devOrigins: ['http://localhost:5173', 'http://localhost:4173'],
       mapReferers: ['https://*.amplifyapp.com/*', 'http://localhost:*/*'],
+      lambdaConcurrencyQuota: 400,
     });
   });
 
   it('rejects invalid context', () => {
     expect(() => readConfig(new App({ context: { ...CONTEXT, 'kk:account': '12' } }))).toThrow(/kk:account/);
     expect(() => readConfig(new App({ context: { ...CONTEXT, 'kk:devOrigins': ['ftp://x'] } }))).toThrow(/kk:devOrigins/);
+    expect(() => readConfig(new App({ context: { ...CONTEXT, 'kk:demoKeySha256': 'secret' } }))).toThrow(/kk:demoKeySha256/);
+    expect(() => readConfig(new App({ context: { ...CONTEXT, 'kk:lambdaConcurrencyQuota': 0 } }))).toThrow(/kk:lambdaConcurrencyQuota/);
+  });
+
+  it('reads the optional workflow settings', () => {
+    const cfg = readConfig(new App({ context: { ...CONTEXT, 'kk:demoKeySha256': 'a'.repeat(64) } }));
+    expect(cfg.demoKeySha256).toBe('a'.repeat(64));
+    expect(cfg.lambdaConcurrencyQuota).toBe(400);
   });
 
   it('refuses credentials from another account', () => {
-    const cfg: KkConfig = { account: '264659373857', region: 'ap-south-1', devOrigins: [], mapReferers: [] };
+    const cfg: KkConfig = { account: '264659373857', region: 'ap-south-1', devOrigins: [], mapReferers: [], lambdaConcurrencyQuota: 10 };
     expect(() => assertTargetAccount(cfg, { CDK_DEFAULT_ACCOUNT: '999999999999' })).toThrow(/AWS_PROFILE=andaaz/);
     expect(() => assertTargetAccount(cfg, { CDK_DEFAULT_ACCOUNT: '264659373857' })).not.toThrow();
     expect(() => assertTargetAccount(cfg, {})).not.toThrow();

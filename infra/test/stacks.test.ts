@@ -236,9 +236,13 @@ describe('KkApi', () => {
     const routes = Object.values(resourcesOf(t.api, 'AWS::ApiGatewayV2::Route')).map((r) => r.Properties?.RouteKey).sort();
     expect(routes).toEqual([
       'GET /v1/corridors',
+      'GET /v1/runs/{runId}',
+      'GET /v1/runs/{runId}/result',
       'GET /v1/state',
       'GET /v1/time',
+      'POST /v1/montecarlo',
       'POST /v1/recordings/{recordingId}/chunks',
+      'POST /v1/scenarios',
     ]);
     t.api.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
       StageName: '$default',

@@ -2,7 +2,8 @@
  * The Kohra Kavach CDK app: five stacks in ap-south-1, every resource tagged project=kohra-kavach,
  * and cdk-nag AwsSolutions checks on everything (findings are fixed or suppressed with a reason).
  *
- * Dependencies (deploy order): KkWeb -> KkData -> KkApi; KkData + KkRealtime -> KkPipeline; KkMaps is independent.
+ * Dependencies (deploy order): KkWeb -> KkData; KkData + KkRealtime -> KkWorkflows -> KkApi, KkPipeline
+ * (the pipeline trusts the Ghost Fleet role from KkWorkflows); KkMaps is independent.
  */
 import { Tags, Validations, type App, type StackProps } from 'aws-cdk-lib';
 import { AwsSolutionsChecks } from 'cdk-nag';
@@ -13,6 +14,7 @@ import { MapsStack } from './stacks/maps-stack.js';
 import { PipelineStack } from './stacks/pipeline-stack.js';
 import { RealtimeStack } from './stacks/realtime-stack.js';
 import { WebStack } from './stacks/web-stack.js';
+import { WorkflowsStack } from './stacks/workflows-stack.js';
 
 export interface KkStacks {
   data: DataStack;
@@ -21,6 +23,7 @@ export interface KkStacks {
   web: WebStack;
   api: ApiStack;
   pipeline: PipelineStack;
+  workflows: WorkflowsStack;
 }
 
 export function buildKohraKavach(app: App): KkStacks {
@@ -52,10 +55,19 @@ export function buildKohraKavach(app: App): KkStacks {
     description: 'Kohra Kavach: Amazon Location API key for maps',
     referers: cfg.mapReferers,
   });
+  const workflows = new WorkflowsStack(app, STACK_IDS.workflows, {
+    ...base,
+    description: 'Kohra Kavach: Monte Carlo and Ghost Fleet workflows (Step Functions)',
+    data,
+    realtime,
+    lambdaConcurrencyQuota: cfg.lambdaConcurrencyQuota,
+    ...(cfg.demoKeySha256 ? { demoKeySha256: cfg.demoKeySha256 } : {}),
+  });
   const api = new ApiStack(app, STACK_IDS.api, {
     ...base,
     description: 'Kohra Kavach: HTTP API (/v1) and handlers',
     data,
+    workflows,
     webOrigin: web.branchUrl,
     devOrigins: cfg.devOrigins,
   });
@@ -65,10 +77,11 @@ export function buildKohraKavach(app: App): KkStacks {
     description: 'Kohra Kavach: real-time pipeline (fusion, flow, fog, Kinesis, lake, IoT rules)',
     data,
     realtime,
+    ghostFleetRoleId: workflows.fleet.role.roleId,
   });
 
   Tags.of(app).add(PROJECT_TAG.key, PROJECT_TAG.value);
   Validations.of(app).addPlugins(new AwsSolutionsChecks(app, { verbose: true }));
 
-  return { data, realtime, maps, web, api, pipeline };
+  return { data, realtime, maps, web, api, pipeline, workflows };
 }

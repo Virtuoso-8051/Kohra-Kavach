@@ -3,12 +3,19 @@
  *
  * Invoked by
  *  - the IoT Rule on kk/v1/rep/# (test corridors excluded in SQL), with kkTopic, kkRxMs and
- *    kkClientId added by the rules engine: validate -> per-client rate limit -> applyReport on the
+ *    kkClientId/kkPrincipal added by the rules engine: validate -> per-client rate limit -> applyReport on the
  *    carriageway's fusion state (optimistic concurrency) -> retained HazardBand publishes ->
  *    IncidentOpened to EventBridge -> audit row in Reports;
  *  - EventBridge Scheduler every minute with {"kind":"tick"}: decay/expiry for every carriageway,
  *    clearing publishes, and a periodic republish of live bands (safety net). The tick also keeps
  *    one execution environment warm, which protects the confirm-path latency from cold starts.
+ *
+ * Ghost Fleet trust (plan §6.8): reports with src 'ghost' are accepted only when the broker-asserted
+ * principal() belongs to the Ghost Fleet Lambda's role (GHOST_FLEET_ROLE_ID; an IoT Data Plane
+ * publish signed by that role carries "{roleId}:{session}"). They share one fleet-wide allowance of
+ * GHOST_REPORTS_PER_MINUTE instead of the per-phone limit (all Data Plane publishes have clientid()
+ * "n/a", so a per-client limit would throttle the whole fleet as one phone). A guest that claims
+ * src 'ghost' is rejected as PRIVILEGED.
  *
  * Never throws for bad input (async invocations would retry it pointlessly); throws only when state
  * could not be persisted, so Lambda's async retry can try again (dedupe makes that safe).
@@ -36,6 +43,17 @@ export const TICK_REFRESH_AFTER_MS = 50_000;
 const PRIVILEGED_SOURCES = new Set(['ops', 'telematics']);
 
 const params = fusionParams();
+
+/** Fleet-wide report allowance per minute for trusted Ghost Fleet publishes (ENGINEERING: 500 vehicles, ~1 report each per minute at most). */
+export const GHOST_REPORTS_PER_MINUTE = 600;
+/** Rate-limit counter key of the trusted Ghost Fleet (a client id can never look like this: Cognito ids contain ':'). */
+export const GHOST_RATE_KEY = 'ghost-fleet';
+
+/** True when the broker-asserted principal is the Ghost Fleet role (any session of it). */
+export function isGhostFleetPrincipal(principal: string | undefined, roleId: string | undefined): boolean {
+  if (!principal || !roleId || roleId.trim() === '') return false;
+  return principal === roleId || principal.startsWith(`${roleId}:`);
+}
 
 export type FusionEvent = Record<string, unknown>;
 
@@ -103,7 +121,15 @@ async function onReport(event: FusionEvent): Promise<FusionHandlerResult> {
     return { kind: 'ignored', outcome: 'PRIVILEGED' };
   }
 
-  if (!(await allowedByRateLimit(tables.rateLimit, clientId, client))) return { kind: 'report', outcome: 'RATE_LIMITED' };
+  const trustedGhost = report.src === 'ghost' && isGhostFleetPrincipal(env.data.kkPrincipal, process.env.GHOST_FLEET_ROLE_ID);
+  if (report.src === 'ghost' && !trustedGhost) {
+    logger.warn('ghost report from outside the Ghost Fleet rejected', { topic: kkTopic, client });
+    return { kind: 'ignored', outcome: 'PRIVILEGED' };
+  }
+  const allowed = trustedGhost
+    ? await allowedByRateLimit(tables.rateLimit, GHOST_RATE_KEY, GHOST_RATE_KEY, GHOST_REPORTS_PER_MINUTE)
+    : await allowedByRateLimit(tables.rateLimit, clientId, client, params.maxReportsPerMinute);
+  if (!allowed) return { kind: 'report', outcome: 'RATE_LIMITED' };
 
   const result = await mutateFusion(tables.hazards, report.corridor, report.cw, (state, nowMs) => {
     const r = applyReport(state, report, nowMs, params, newHazardId);
@@ -161,7 +187,7 @@ async function onTick(): Promise<FusionHandlerResult> {
 }
 
 /** Per-client counter per minute (RateLimit table, TTL). Fails open: availability beats strictness. */
-async function allowedByRateLimit(table: string, clientId: string, client: string): Promise<boolean> {
+async function allowedByRateLimit(table: string, clientId: string, client: string, limit: number): Promise<boolean> {
   const nowMs = Date.now();
   try {
     const res = await ddb.send(
@@ -175,8 +201,8 @@ async function allowedByRateLimit(table: string, clientId: string, client: strin
       }),
     );
     const count = Number(res.Attributes?.count ?? 0);
-    if (count > params.maxReportsPerMinute) {
-      logger.warn('client over report rate limit', { client, count, limit: params.maxReportsPerMinute });
+    if (count > limit) {
+      logger.warn('client over report rate limit', { client, count, limit });
       return false;
     }
     return true;
