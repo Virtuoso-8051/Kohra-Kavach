@@ -30,7 +30,7 @@ const router = createBrowserRouter([
       },
       {
         path: 'lab',
-        lazy: async () => ({ Component: (await import('./routes/Placeholders')).LabPage }),
+        lazy: async () => ({ Component: (await import('./features/lab/LabPage')).LabPage }),
       },
       {
         path: 'replay',
