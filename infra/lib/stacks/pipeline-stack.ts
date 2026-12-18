@@ -134,6 +134,11 @@ export class PipelineStack extends Stack {
     this.flow.addToRolePolicy(new PolicyStatement({ sid: 'IncidentEvents', actions: ['events:PutEvents'], resources: [this.bus.eventBusArn] }));
     this.flow.fn.addEventSource(
       new KinesisEventSource(this.stream, {
+        // LATEST: a brand-new mapping starts polling only some time after CREATE_COMPLETE and skips what was
+        // published meanwhile (the first rehearsal, run ~1 min after the first deploy, saw no flow). Wait a few
+        // minutes after (re)creating the stack before rehearsing. Switching to TRIM_HORIZON would replace the
+        // mapping, which fails in place (one mapping per stream/function: 409 AlreadyExists) and needs a
+        // two-step deploy (remove the source, deploy, add it back).
         startingPosition: StartingPosition.LATEST,
         batchSize: 500,
         maxBatchingWindow: Duration.seconds(1),

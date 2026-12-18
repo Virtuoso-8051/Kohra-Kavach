@@ -1,17 +1,41 @@
 /**
  * Corridor catalogue served by GET /v1/corridors, used by GET /v1/state to know which partitions to
  * read, and by the fusion, flow and fog Lambdas for geometry (band count, carriageway length, band
- * centres). Built from the committed corridor JSON in data/corridors (tools/corridor, ODbL), which
- * esbuild bundles into each function, so the catalogue can never drift from the geometry.
+ * centres). Built from EVERY committed corridor file data/corridors/*.json (tools/corridor, ODbL):
+ * KkFunction copies that directory next to each bundle (/var/task/corridors/), and tests read the
+ * repository copy, so adding a corridor file is all it takes and the catalogue never drifts.
  *
  * CorridorSummary / CorridorList are built from the core Corridor contract. They belong in
  * packages/core/src/protocol/api.ts so the web app can share them (proposed to the lead).
  */
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { z } from 'zod';
 import { loadCorridor } from '@kk/core/geo';
 import { Carriageway, Corridor } from '@kk/core/protocol';
-import patnaGaya from '../../../data/corridors/patna-gaya.json' with { type: 'json' };
-import yamunaExp from '../../../data/corridors/yamuna-exp.json' with { type: 'json' };
+
+/** Directory name of the corridor files inside a Lambda bundle (infra/lib/kk-function.ts copies them). */
+export const BUNDLED_CORRIDORS_DIR = 'corridors';
+
+/** Bundle copy when deployed (next to index.mjs), else the repository's data/corridors (tests, tsx). */
+export function corridorDir(): URL {
+  const bundled = new URL(`./${BUNDLED_CORRIDORS_DIR}/`, import.meta.url);
+  return existsSync(bundled) ? bundled : new URL('../../../data/corridors/', import.meta.url);
+}
+
+/** Every *.json corridor in `dir`, validated, sorted by file name (throws naming a bad file). */
+export function loadCorridorDir(dir: URL): Corridor[] {
+  const files = readdirSync(dir)
+    .filter((f) => f.endsWith('.json') && f !== 'index.json')
+    .sort();
+  if (files.length === 0) throw new Error(`no corridor files in ${dir.pathname}`);
+  return files.map((f) => {
+    try {
+      return loadCorridor(JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as unknown);
+    } catch (err) {
+      throw new Error(`invalid corridor file ${f}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+}
 
 export const CarriagewaySummary = z.object({
   id: Carriageway.shape.id,
@@ -37,7 +61,7 @@ export const CorridorList = z.object({ corridors: z.array(CorridorSummary) });
 export type CorridorList = z.infer<typeof CorridorList>;
 
 /** Full, validated corridor geometry (throws at cold start if a committed file is invalid). */
-export const CORRIDOR_GEOMETRY: readonly Corridor[] = [yamunaExp, patnaGaya].map((json) => loadCorridor(json));
+export const CORRIDOR_GEOMETRY: readonly Corridor[] = loadCorridorDir(corridorDir());
 
 export const CORRIDORS: readonly CorridorSummary[] = CORRIDOR_GEOMETRY.map((c) => ({
   id: c.id,

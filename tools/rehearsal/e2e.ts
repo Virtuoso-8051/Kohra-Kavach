@@ -10,8 +10,10 @@
  *   CONFIRM  every run yields a retained-topic CONFIRMED/GROWING HazardBand naming one of the run's
  *            reports, p95 < 1500 ms from that report's publish (run 0 is a reported warm-up unless --strict)
  *   ISOLATION the opposite-carriageway client receives nothing from this rehearsal
- * Info: hazard with 2 vehicles (incident), flow state and clearing after the vehicles drive off, and
- * LatencySample messages are published so the CloudWatch latency metrics see the rehearsal.
+ *   FLOW     after the vehicles drive off, a FlowState for the carriageway with vehicles in it arrives
+ *            live, and a fresh subscriber afterwards gets it as a RETAINED message
+ * Info: hazard with 2 vehicles (incident) and clearing after the vehicles drive off; LatencySample
+ * messages are published so the CloudWatch latency metrics see the rehearsal.
  * Nothing is retained by guests; the rehearsal hazards clear themselves (moving members + decay).
  */
 import { randomUUID } from 'node:crypto';
@@ -21,7 +23,7 @@ import { performance } from 'node:perf_hooks';
 import { parseArgs } from 'node:util';
 import { CognitoIdentityClient } from '@aws-sdk/client-cognito-identity';
 import { lastBand, loadCorridor, pointAtChainage } from '@kk/core/geo';
-import { HazardBand, HazardReport, LatencySample, Telemetry, bandOf, topics } from '@kk/core/protocol';
+import { FlowState, HazardBand, HazardReport, LatencySample, Telemetry, bandOf, topics } from '@kk/core/protocol';
 import type { HazardKind, LatencyPath } from '@kk/core/protocol';
 import type { MqttClient } from 'mqtt';
 import { percentile } from '../smoke/presign.js';
@@ -148,7 +150,7 @@ async function main(): Promise<void> {
       console.log(`run ${i} @${c} m: confirm ${confirmed === null ? 'MISSING' : `${Math.round(confirmed)} ms`}, 2 vehicles ${two ? 'yes' : 'no'}`);
     }
 
-    // Drive off: members move again and a passer crosses the heads (flow + clearing path, info only).
+    // Drive off: members move again and a passer crosses the heads (flow + clearing path).
     for (let k = 0; k < 3; k++) {
       for (const [i, c] of chainages.entries()) {
         for (const [sid, client, base] of [[`e2e-${RUN}-L${i}`, lead, c + 5], [`e2e-${RUN}-F${i}`, follower, c - 60], [`e2e-${RUN}-P${i}`, lead, c - 40]] as const) {
@@ -161,10 +163,31 @@ async function main(): Promise<void> {
       await sleep(1000);
     }
     await sleep(6000);
-    const flowSeen = gotF.some((m) => m.topic === topics.flow(corridor.id, cw.id));
+    const flowTopic = topics.flow(corridor.id, cw.id);
+    const isFlow = (m: Rx) => {
+      if (m.topic !== flowTopic || m.text.length === 0) return false;
+      let f;
+      try {
+        f = FlowState.safeParse(JSON.parse(m.text));
+      } catch {
+        return false;
+      }
+      return f.success && f.data.corridor === corridor.id && f.data.cw === cw.id && f.data.bands.some((b) => b.n > 0);
+    };
+    const flowLive = gotF.filter((m) => !m.retain && isFlow(m)).length;
     const clearing = gotF.some((m) => m.topic.includes('/haz/') && /"status":"CLEAR(ING|ED)"/.test(m.text) && [...sent.keys()].some((id) => m.text.includes(id)));
 
     const leak = gotO.filter((m) => m.text.includes(RUN) || [...sent.keys()].some((id) => m.text.includes(id)));
+    const otherLive = gotO.filter((m) => !m.retain).length;
+    // A fresh subscription after the run must get the FlowState as a retained message.
+    const before = gotO.length;
+    await subscribeAll(opp, [flowTopic]);
+    const retainedUntil = performance.now() + 3000;
+    let flowRetained = false;
+    while (!flowRetained && performance.now() < retainedUntil) {
+      await sleep(100);
+      flowRetained = gotO.slice(before).some((m) => m.retain && isFlow(m));
+    }
     const counted = values.strict ? confirm : confirm.filter((c) => c.run > 0 || confirm.length === 1);
     const confirmMs = counted.flatMap((c) => (c.ms === null ? [] : [c.ms]));
     const rows: Array<[string, boolean, string]> = [
@@ -172,11 +195,12 @@ async function main(): Promise<void> {
       ['FAST     p95 < 800 ms', fast.length > 0 && percentile(fast, 95) < FAST_P95_MS, `p50 ${Math.round(percentile(fast, 50))} ms, p95 ${Math.round(percentile(fast, 95))} ms`],
       ['CONFIRM  every run confirmed', confirm.every((c) => c.ms !== null), confirm.map((c) => (c.ms === null ? 'x' : Math.round(c.ms))).join(', ') + ' ms'],
       ['CONFIRM  p95 < 1500 ms', confirmMs.length > 0 && percentile(confirmMs, 95) < CONFIRM_P95_MS, `p50 ${Math.round(percentile(confirmMs, 50))} ms, p95 ${Math.round(percentile(confirmMs, 95))} ms${values.strict ? '' : ' (warm-up run 0 excluded)'}`],
-      ['ISOLATION opposite carriageway silent', leak.length === 0, `${leak.length} leaked, ${gotO.filter((m) => !m.retain).length} other live msgs`],
+      ['ISOLATION opposite carriageway silent', leak.length === 0, `${leak.length} leaked, ${otherLive} other live msgs`],
+      ['FLOW     state published live', flowLive > 0, `${flowLive} FlowState msgs on ${flowTopic}`],
+      ['FLOW     state retained after the run', flowRetained, flowRetained ? 'retained copy received by a new subscriber' : 'no retained FlowState within 3 s'],
     ];
     const info: Array<[string, string]> = [
       ['incident (2 vehicles)', `${incidents}/${chainages.length} runs`],
-      ['flow state received', flowSeen ? 'yes' : 'no (Kinesis + window; check KkPipeline Flow logs)'],
       ['clearing seen', clearing ? 'yes' : 'not yet (decay clears within minutes)'],
     ];
     console.log('\nResult');
