@@ -1,4 +1,16 @@
-import { CloudFog, Moon, Play, Square, Sun, SunMoon, Volume2, VolumeX, X } from 'lucide-react';
+import {
+  Clapperboard,
+  CloudFog,
+  HardDrive,
+  Moon,
+  Play,
+  Square,
+  Sun,
+  SunMoon,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { LangToggle } from '../../components/LangToggle';
@@ -7,7 +19,17 @@ import { getDemoScenario } from '../../demo/demoFeed';
 import { bus } from '../../lib/events/bus';
 import { FOG_LABEL_EN } from '../../lib/fog';
 import { formatKm } from '../../lib/format';
-import { useDocumentTitle, useOnline, useWakeLock } from '../../lib/hooks';
+import { useDocumentTitle, useOnline, useRuntimeConfig, useWakeLock } from '../../lib/hooks';
+import { beep } from '../../lib/audio/beep';
+import { useRealtimeStore } from '../../lib/realtime';
+import { useRecorderStore } from '../../lib/recorder';
+import { emitSync, openPreflight, useLiveStore } from '../../live/session';
+import { useSensorStore } from '../../live/sensorHub';
+import { useLiveSettings } from '../../live/settings';
+import { RecordingsPanel } from '../live/RecordingsPanel';
+import { LiveSheet } from './LiveSheet';
+import { LiveStrip } from './LiveStrip';
+import { Sheet } from './Sheet';
 import { t, useLangStore, type MsgId } from '../../lib/i18n';
 import { VOICE_CLIP } from '../../lib/audio/voiceLibrary';
 import { HazardCard } from './HazardCard';
@@ -16,7 +38,9 @@ import { WhySheet } from './WhySheet';
 import {
   resetDriveStore,
   startDemoDrive,
+  startLiveDrive,
   stopDemoDrive,
+  stopLiveDrive,
   useDriveStore,
   wireDriveStore,
 } from './driveStore';
@@ -42,8 +66,25 @@ export function DrivePage() {
   const online = useOnline();
   const speed = useSpeedParam();
   const running = status === 'running';
-  const wake = useWakeLock(running);
+  const runningSource = useDriveStore((s) => s.source);
+  const settings = useLiveSettings();
+  const config = useRuntimeConfig();
+  const cfg = config.status === 'ready' ? config.config : null;
+  const [sheet, setSheet] = useState<null | 'live' | 'recordings'>(null);
+  const [flash, setFlash] = useState(false);
+  // While running, the session's source decides; while idle, the chosen source.
+  const isLive = running ? runningSource === 'live' : settings.source === 'live';
+  const wake = useWakeLock(running || sheet === 'live');
   const voice = useVoice(running);
+  const gps = useSensorStore((s) => s.gps);
+  const motion = useSensorStore((s) => s.motion);
+  const rtStatus = useRealtimeStore((s) => s.status);
+  const transport = useLiveStore((s) => s.transport);
+  const detect = useLiveStore((s) => s.detect);
+  const recBytes = useRecorderStore(
+    (s) => s.sessions.find((x) => x.recordingId === s.activeId)?.bytes ?? null,
+  );
+  const recActive = useRecorderStore((s) => s.activeId !== null);
   const { mode, palette, cycle } = useDrivePalette(
     frame?.location ?? getDemoScenario().frames[0]!.location,
   );
@@ -57,11 +98,13 @@ export function DrivePage() {
   }, []);
 
   // Before the first frame (and while idle) show the demo's fog and safe speed at a standstill.
+  // In live mode nothing is known about the fog until the backend says so.
   const idle = useMemo(() => getDemoScenario().frames[0]!, []);
   const speedMps = frame?.speedMps ?? 0;
-  const safeSpeedMps = frame?.safeSpeedMps ?? idle.safeSpeedMps;
-  const visibilityM = frame?.visibilityM ?? idle.visibilityM;
-  const fogCategory = frame?.fogCategory ?? idle.fogCategory;
+  const safeSpeedMps = frame?.safeSpeedMps ?? (isLive ? Infinity : idle.safeSpeedMps);
+  const visibilityM = frame?.visibilityM ?? (isLive ? Infinity : idle.visibilityM);
+  const fogCategory = frame?.fogCategory ?? (isLive ? 'CLEAR' : idle.fogCategory);
+  const fogKnown = Number.isFinite(visibilityM);
   const level = status === 'running' && frame ? frame.alert.level : 'NONE';
 
   // Spoken-style announcement for assistive tech whenever the level or distance mark changes.
@@ -83,9 +126,40 @@ export function DrivePage() {
 
   const onStart = useCallback(() => {
     voice.unlock();
-    startDemoDrive(speed);
-  }, [voice, speed]);
-  const onStop = useCallback(() => stopDemoDrive(), []);
+    if (settings.source === 'live') {
+      // Sensors, permissions, IoT and the clock start from this tap; the sheet shows the checks.
+      setSheet('live');
+      void openPreflight(cfg);
+    } else startDemoDrive(speed);
+  }, [voice, speed, settings.source, cfg]);
+  const onLiveStart = useCallback(() => {
+    voice.unlock();
+    const { source, corridor, mode, role, cw } = useLiveSettings.getState();
+    void startLiveDrive({ source, corridor, mode, role, cw }, cfg).then((ok) => {
+      if (ok) setSheet(null);
+    });
+  }, [voice, cfg]);
+  const onStop = useCallback(() => {
+    if (useDriveStore.getState().source === 'live') void stopLiveDrive();
+    else stopDemoDrive();
+  }, []);
+  const onSync = useCallback(() => {
+    setFlash(true);
+    // Beep and log at the first painted frame of the flash.
+    requestAnimationFrame(() => {
+      beep(300, 2000);
+      emitSync();
+    });
+    window.setTimeout(() => setFlash(false), 400);
+  }, []);
+  const closeSheet = useCallback(() => setSheet(null), []);
+
+  useEffect(() => {
+    if (!detect || !running) return;
+    setToast(t(lang, detect.published ? 'drive.stopDetected' : 'drive.stopDetectedOff'));
+    // Only a new detection should toast.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detect]);
 
   const onFogReport = useCallback(() => {
     const km = formatKm(frame?.chainageM ?? getDemoScenario().frames[0]!.chainageM);
@@ -94,9 +168,9 @@ export function DrivePage() {
     bus.emit({
       type: 'note',
       tMs: Date.now(),
-      text: `dense fog reported at km ${km} (demo, not sent)`,
+      text: `dense fog reported at km ${km} (${isLive ? 'live' : 'demo'}, not sent)`,
     });
-  }, [frame, lang, voice]);
+  }, [frame, lang, voice, isLive]);
   useEffect(() => {
     if (!toast) return;
     const id = window.setTimeout(() => setToast(null), TOAST_MS);
@@ -153,13 +227,38 @@ export function DrivePage() {
         >
           <X className="size-6" aria-hidden />
         </Link>
-        <StatusChip
-          testId="demo-badge"
-          label={t(lang, 'chip.demo')}
-          value=""
-          state="warn"
-          className="font-bold uppercase tracking-wide"
-        />
+        {isLive ? (
+          <>
+            <StatusChip
+              testId="live-badge"
+              label={t(lang, 'chip.live')}
+              value=""
+              state="ok"
+              className="font-bold uppercase tracking-wide"
+            />
+            {settings.mode !== 'NORMAL' && (
+              <StatusChip
+                testId="thresholds-badge"
+                label={
+                  settings.mode === 'WALKING'
+                    ? t(lang, 'drive.walkingTest')
+                    : t(lang, 'drive.demoThresholds')
+                }
+                value=""
+                state="warn"
+                className="font-bold"
+              />
+            )}
+          </>
+        ) : (
+          <StatusChip
+            testId="demo-badge"
+            label={t(lang, 'chip.demo')}
+            value=""
+            state="warn"
+            className="font-bold uppercase tracking-wide"
+          />
+        )}
         <div className="flex-1 landscape:hidden" />
         <button
           type="button"
@@ -170,35 +269,100 @@ export function DrivePage() {
         >
           <PaletteIcon className="size-6" aria-hidden />
         </button>
+        <button
+          type="button"
+          onClick={() => setSheet('recordings')}
+          data-testid="recordings-open"
+          aria-label={t(lang, 'drive.recordings')}
+          className="inline-flex size-12 shrink-0 items-center justify-center rounded-[4px] border border-d-border bg-d-surface"
+        >
+          <HardDrive className="size-6" aria-hidden />
+        </button>
         <LangToggle large className="shrink-0" />
         <div
           className="order-last flex w-full items-center gap-2 overflow-x-auto [scrollbar-width:none] landscape:order-none landscape:w-auto landscape:min-w-0 landscape:flex-1"
           role="list"
           aria-label="Status"
         >
+          {isLive && recActive && (
+            <StatusChip
+              testId="chip-rec"
+              label={t(lang, 'chip.rec')}
+              value={recBytes !== null ? `${Math.max(1, Math.round(recBytes / 1024))} KB` : ''}
+              state="bad"
+            />
+          )}
           <StatusChip
             testId="chip-gps"
             label={t(lang, 'chip.gps')}
-            value={t(lang, 'chip.simulated')}
-            state="info"
+            value={
+              !isLive
+                ? t(lang, 'chip.simulated')
+                : gps.error && !gps.last
+                  ? '!'
+                  : gps.accuracyM !== null
+                    ? `±${Math.round(gps.accuracyM)} ${t(lang, 'drive.m')}`
+                    : '…'
+            }
+            state={
+              !isLive
+                ? 'info'
+                : gps.accuracyM === null
+                  ? gps.error
+                    ? 'bad'
+                    : 'idle'
+                  : gps.accuracyM <= 15
+                    ? 'ok'
+                    : 'warn'
+            }
           />
           <StatusChip
             testId="chip-motion"
             label={t(lang, 'chip.motion')}
-            value={t(lang, 'chip.simulated')}
-            state="info"
+            value={
+              !isLive
+                ? t(lang, 'chip.simulated')
+                : motion.rateHz !== null
+                  ? `${Math.round(motion.rateHz)} Hz`
+                  : '—'
+            }
+            state={!isLive ? 'info' : motion.rateHz !== null && motion.rateHz >= 20 ? 'ok' : 'warn'}
           />
           <StatusChip
             testId="chip-network"
             label={t(lang, 'chip.network')}
-            value={online ? t(lang, 'chip.online') : t(lang, 'chip.offline')}
-            state={online ? 'ok' : 'bad'}
+            value={
+              isLive && transport === 'loopback'
+                ? 'Loopback'
+                : isLive && rtStatus !== 'idle'
+                  ? rtStatus === 'connected'
+                    ? 'AWS IoT'
+                    : rtStatus
+                  : online
+                    ? t(lang, 'chip.online')
+                    : t(lang, 'chip.offline')
+            }
+            state={
+              isLive && transport !== 'loopback' && rtStatus !== 'idle'
+                ? rtStatus === 'connected'
+                  ? 'ok'
+                  : rtStatus === 'error' || rtStatus === 'offline'
+                    ? 'bad'
+                    : 'warn'
+                : online
+                  ? 'ok'
+                  : 'bad'
+            }
           />
           <StatusChip
             testId="chip-fog"
             label={t(lang, 'chip.fog')}
-            value={`${t(lang, `fog.${fogCategory}` as MsgId)} · ${Math.round(visibilityM)} ${t(lang, 'drive.m')}`}
-            state={fogCategory === 'CLEAR' ? 'ok' : 'warn'}
+            value={
+              fogKnown
+                ? `${t(lang, `fog.${fogCategory}` as MsgId)} · ${Math.round(visibilityM)} ${t(lang, 'drive.m')}`
+                : '—'
+            }
+            state={!fogKnown ? 'idle' : fogCategory === 'CLEAR' ? 'ok' : 'warn'}
           />
           {frame && frame.playbackRate > 1 && (
             <StatusChip
@@ -243,6 +407,7 @@ export function DrivePage() {
           cruiseKmh={outcome?.cruiseKmh ?? 0}
           onWhy={() => setWhyOpen(true)}
         />
+        {running && isLive && <LiveStrip lang={lang} />}
       </section>
       <section
         data-area="speed"
@@ -263,7 +428,43 @@ export function DrivePage() {
             {toast}
           </p>
         )}
+        {!running && (
+          <div
+            role="group"
+            aria-label={t(lang, 'drive.source.label')}
+            className="mb-2 grid grid-cols-2 gap-2"
+            data-testid="source-toggle"
+          >
+            {(['demo', 'live'] as const).map((src) => (
+              <button
+                key={src}
+                type="button"
+                aria-pressed={settings.source === src}
+                data-testid={`source-${src}`}
+                onClick={() => settings.set({ source: src })}
+                className={
+                  settings.source === src
+                    ? 'min-h-12 rounded-[4px] border-2 border-d-text bg-d-surface text-[18px] font-semibold'
+                    : 'min-h-12 rounded-[4px] border border-d-border bg-d-bg text-[18px] text-d-muted'
+                }
+              >
+                {t(lang, `drive.source.${src}`)}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex flex-col gap-2 landscape:flex-row">
+          {running && isLive && (
+            <button
+              type="button"
+              onClick={onSync}
+              data-testid="sync"
+              className="inline-flex min-h-12 flex-1 items-center justify-center gap-3 rounded-[4px] border border-d-border bg-d-surface text-[18px] font-semibold"
+            >
+              <Clapperboard className="size-6" aria-hidden />
+              {t(lang, 'drive.sync')}
+            </button>
+          )}
           {running ? (
             <button
               type="button"
@@ -282,7 +483,11 @@ export function DrivePage() {
               className="inline-flex min-h-[72px] flex-1 items-center justify-center gap-3 rounded-[4px] bg-d-btn-bg text-[24px] font-semibold text-d-btn-fg"
             >
               <Play className="size-6 fill-current" aria-hidden />
-              {status === 'finished' ? t(lang, 'drive.again') : t(lang, 'drive.start')}
+              {settings.source === 'live'
+                ? t(lang, 'drive.prepareLive')
+                : status === 'finished'
+                  ? t(lang, 'drive.again')
+                  : t(lang, 'drive.start')}
             </button>
           )}
           <button
@@ -299,6 +504,27 @@ export function DrivePage() {
 
       {whyOpen && frame && (
         <WhySheet alert={frame.alert} lang={lang} onClose={() => setWhyOpen(false)} />
+      )}
+      {sheet === 'live' && (
+        <LiveSheet
+          lang={lang}
+          voice={voice.status}
+          wake={wake}
+          onStart={onLiveStart}
+          onClose={closeSheet}
+        />
+      )}
+      {sheet === 'recordings' && (
+        <Sheet title={t(lang, 'drive.recordings')} onClose={closeSheet} testId="recordings-sheet">
+          <RecordingsPanel />
+        </Sheet>
+      )}
+      {flash && (
+        <div
+          aria-hidden
+          data-testid="sync-flash"
+          className="pointer-events-none fixed inset-0 z-[70] bg-white"
+        />
       )}
     </div>
   );

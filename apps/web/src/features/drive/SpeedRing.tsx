@@ -35,21 +35,26 @@ export function SpeedRing({
   lang: Lang;
 }) {
   const kmh = Math.round(mpsToKmh(speedMps));
-  const safeKmh = Math.round(mpsToKmh(safeSpeedMps));
-  const state = speedState(mpsToKmh(speedMps), safeKmh);
+  // Unknown visibility (no fog data yet in live mode): no safe-speed mark, never "over".
+  const safeKnown = Number.isFinite(safeSpeedMps);
+  const safeKmh = safeKnown ? Math.round(mpsToKmh(safeSpeedMps)) : MAX_KMH;
+  const state = safeKnown ? speedState(mpsToKmh(speedMps), safeKmh) : 'under';
   const frac = Math.min(1, mpsToKmh(speedMps) / MAX_KMH);
   const safeFrac = Math.min(1, safeKmh / MAX_KMH);
   const tickDeg = START_DEG + 360 * SWEEP * safeFrac;
   const over = Math.max(0, kmh - safeKmh);
-  const status =
-    state === 'under' ? t(lang, 'drive.underSafe') : t(lang, 'drive.overSafe', { n: over });
+  const status = !safeKnown
+    ? t(lang, 'drive.safeUnknown')
+    : state === 'under'
+      ? t(lang, 'drive.underSafe')
+      : t(lang, 'drive.overSafe', { n: over });
 
   return (
     <div className="flex flex-col items-center">
       <div
         className="drive-ring relative aspect-square [container-type:inline-size]"
         role="img"
-        aria-label={`${kmh} ${t(lang, 'drive.kmh')}. ${t(lang, 'drive.safeSpeed')} ${safeKmh} ${t(lang, 'drive.kmh')}. ${status}`}
+        aria-label={`${kmh} ${t(lang, 'drive.kmh')}. ${t(lang, 'drive.safeSpeed')} ${safeKnown ? `${safeKmh} ${t(lang, 'drive.kmh')}` : '—'}. ${status}`}
         data-testid="speed-ring"
         data-state={state}
       >
@@ -77,7 +82,7 @@ export function SpeedRing({
             transform={`rotate(${START_DEG} 100 100)`}
             style={{ transition: 'stroke 300ms, stroke-dasharray 120ms linear' }}
           />
-          <g transform={`rotate(${tickDeg} 100 100)`}>
+          <g transform={`rotate(${tickDeg} 100 100)`} visibility={safeKnown ? 'visible' : 'hidden'}>
             <line
               x1={100 + R - 14}
               y1="100"
@@ -107,9 +112,9 @@ export function SpeedRing({
       >
         {t(lang, 'drive.safeSpeed')}{' '}
         <span className="tabular" data-testid="safe-speed-kmh">
-          {safeKmh}
+          {safeKnown ? safeKmh : '—'}
         </span>{' '}
-        {t(lang, 'drive.kmh')}
+        {safeKnown && t(lang, 'drive.kmh')}
         <span
           className={cn(
             'block text-[0.72em] font-medium',

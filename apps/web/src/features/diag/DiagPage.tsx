@@ -8,6 +8,10 @@ import { cn } from '../../lib/cn';
 import { useDocumentTitle, useOnline, useRuntimeConfig, useWakeLock } from '../../lib/hooks';
 import { formatFixed } from '../../lib/format';
 import { realtime, useRealtimeStore, type MessageSchema } from '../../lib/realtime';
+import { openPreflight, shutdownLive } from '../../live/session';
+import { PreflightList, usePreflightRows } from '../live/PreflightPanel';
+import { RecordingsPanel } from '../live/RecordingsPanel';
+import { useVoice } from '../drive/useVoice';
 import {
   clockOffset,
   formatReport,
@@ -106,6 +110,10 @@ export function DiagPage() {
   const motionTimes = useRef<number[]>([]);
   const cleanup = useRef<(() => void) | null>(null);
   const realtimeStatus = useRealtimeStore((s) => s.status);
+  const [preflightOn, setPreflightOn] = useState(false);
+  const voice = useVoice(false);
+  const preflightRows = usePreflightRows(voice.status, wake);
+  useEffect(() => () => void shutdownLive(), []);
 
   const secure = typeof window !== 'undefined' && window.isSecureContext;
   const hasGeo = typeof navigator !== 'undefined' && 'geolocation' in navigator;
@@ -581,6 +589,40 @@ export function DiagPage() {
           </Button>
           {realtimeStatus !== 'idle' && <Badge kind="LIVE">MQTT {realtimeStatus}</Badge>}
         </div>
+        <section className="mt-12" data-palette="day" data-testid="diag-preflight">
+          <h2 className="text-[24px] font-semibold text-ink-900">
+            Pre-flight check for a live drive
+          </h2>
+          <p className="mt-2 text-[16px] text-ink-600">
+            The same checks Drive mode shows before a live session: GPS ≤ 15 m, motion rate, AWS IoT
+            round trip, clock offset, voice, recorder, storage, battery and wake lock.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-3">
+            <ActionButton
+              primary
+              icon={<Play className="size-5" aria-hidden />}
+              onClick={() => {
+                voice.unlock();
+                setWakeTest(true);
+                setPreflightOn(true);
+                void openPreflight(config.status === 'ready' ? config.config : null);
+              }}
+              testId="diag-preflight-start"
+            >
+              {preflightOn ? 'Re-run pre-flight' : 'Start pre-flight'}
+            </ActionButton>
+          </div>
+          {preflightOn && (
+            <Card className="mt-4 px-5">
+              <PreflightList rows={preflightRows} />
+            </Card>
+          )}
+          <h2 className="mt-10 text-[24px] font-semibold text-ink-900">Flight recordings</h2>
+          <Card className="mt-4 px-5 py-4">
+            <RecordingsPanel />
+          </Card>
+        </section>
+
         <p className="mt-10">
           <LinkArrow to="/drive">Next: Drive mode</LinkArrow>
         </p>
