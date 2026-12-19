@@ -37,3 +37,8 @@ tmp/
 # private field recordings (real GPS tracks)
 apps/web/test/fixtures/field-*/
 apps/web/test/fieldReplay.test.ts
+
+# recordings, tracks and local samples
+*.ndjson
+*.gpx
+samples/
