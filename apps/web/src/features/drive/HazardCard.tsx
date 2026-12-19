@@ -1,5 +1,5 @@
 import { mpsToKmh } from '@kk/core/alert';
-import { ChevronDown, HelpCircle, ShieldCheck, Volume2 } from 'lucide-react';
+import { ChevronDown, HelpCircle, ShieldCheck, Volume2, WifiOff } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { distanceParts, formatKm } from '../../lib/format';
 import { t, type Lang, type MsgId } from '../../lib/i18n';
@@ -31,6 +31,7 @@ export function HazardCard({
   spoken,
   idleExtra,
   compact = false,
+  offline = false,
 }: {
   status: DriveStatus;
   alert: AlertView | null;
@@ -42,6 +43,11 @@ export function HazardCard({
   idleExtra?: ReactNode;
   /** A route is chosen: shrink the idle card to one bar so the map and the route stay in view. */
   compact?: boolean;
+  /**
+   * Running without a live connection: nothing can be heard from the vehicles ahead, so the
+   * all-clear is replaced by "warnings paused" (and a shown warning is marked possibly out of date).
+   */
+  offline?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   if (status !== 'running' || !alert) {
@@ -107,6 +113,32 @@ export function HazardCard({
   const queueKmh = hazard ? Math.max(0, -mpsToKmh(hazard.tailSpeedMps)) : 0;
   const marks = alert.params.countdownMarksM;
   const reach = Number.isFinite(alert.timeToTailS) ? Math.round(alert.timeToTailS) : null;
+
+  if ((!ahead || !dist) && offline) {
+    return (
+      <div
+        className="kk-banner flex items-center gap-3 rounded-[20px] bg-d-warning px-5 py-3.5 text-[#1a1100]"
+        data-level={level}
+        data-testid="hazard-card"
+        data-state="offline"
+        role="alert"
+      >
+        <WifiOff className="size-7 shrink-0" aria-hidden />
+        <div className="min-w-0">
+          <p
+            className="text-[clamp(19px,2.9svh,24px)] font-bold leading-tight"
+            data-testid="hazard-title"
+            data-hazard-level={level}
+          >
+            {ds(lang, 'offlineTitle')}
+          </p>
+          <p className="text-[clamp(14px,2svh,16px)] font-medium leading-snug">
+            {ds(lang, 'offlineBody')}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (!ahead || !dist) {
     return (
@@ -207,6 +239,15 @@ export function HazardCard({
           .map((x) => ` · ${x}`)
           .join('')}
       </p>
+      {offline && (
+        <p
+          className="mt-1 flex items-center gap-1.5 text-[clamp(13px,1.9svh,16px)] font-bold"
+          data-testid="hazard-offline"
+        >
+          <WifiOff className="size-4 shrink-0" aria-hidden />
+          {ds(lang, 'offlineStale')}
+        </p>
+      )}
     </div>
   );
 }

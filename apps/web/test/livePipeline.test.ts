@@ -276,7 +276,12 @@ describe('live pipeline: fused hazards this phone reported (reporterSids)', () =
       publishedMs: now(),
       hazards: [hazard(reporterSids)],
     });
-    broker.publish(topics.haz('test-highway-b', CW, 0), band(['s-lead-0001', 's-follow-001']), true, null);
+    broker.publish(
+      topics.haz('test-highway-b', CW, 0),
+      band(['s-lead-0001', 's-follow-001']),
+      true,
+      null,
+    );
     await settle();
     expect(follower.pipeline.tick().alert.hazard).toBeNull();
 
@@ -284,4 +289,63 @@ describe('live pipeline: fused hazards this phone reported (reporterSids)', () =
     await settle();
     expect(follower.pipeline.tick().alert.hazard?.hazardId).toBe('hz-000002');
   });
+});
+
+describe('live pipeline: stale fused hazards in test modes (19 Dec road test)', () => {
+  /** A fused hazard ahead (tail 950 m) whose last report is `ageMs` old, in the given status. */
+  const staleBand = (nowMs: number, ageMs: number, status: 'CONFIRMED' | 'CLEARING') => ({
+    v: 1 as const,
+    type: 'hazband' as const,
+    corridor: 'test-highway-b',
+    cw: CW,
+    band: 0,
+    publishedMs: nowMs,
+    hazards: [
+      {
+        hazardId: 'hz-000003',
+        corridor: 'test-highway-b',
+        cw: CW,
+        band: 0,
+        status,
+        headChainageM: 960,
+        tailChainageM: 950,
+        tailSpeedMps: 0,
+        confidence: 0.7,
+        vehicles: 2,
+        kinds: ['STOPPED' as const],
+        lat: 25.57,
+        lon: 85.12,
+        firstSeenMs: nowMs - ageMs - 5_000,
+        updatedMs: nowMs - 30_000,
+        expiresMs: nowMs + 900_000,
+        lastReportTDetectMs: nowMs - ageMs,
+        lastEventId: '11111111-2222-4333-8444-555555555559',
+        demo: true,
+        reporterSids: ['s-old-take-01', 's-old-take-02'],
+      },
+    ],
+  });
+
+  // Field: the previous take's stop (CONFIRMED 314 s, CLEARING 284 s after its last report, its
+  // phones long gone) warned the next take. Normal journeys keep the fusion's verdict.
+  for (const [mode, status, ageMs, warned] of [
+    ['FIELD', 'CONFIRMED', 314_000, false],
+    ['FIELD', 'CLEARING', 284_000, false],
+    ['WALKING', 'CONFIRMED', 200_000, false],
+    ['FIELD', 'CONFIRMED', 60_000, true],
+    ['NORMAL', 'CONFIRMED', 314_000, true],
+  ] as const) {
+    it(`${mode}: a ${status} hazard last reported ${ageMs / 1000} s ago ${warned ? 'still warns' : 'is ignored'}`, async () => {
+      const { broker, follower, advance, now } = setup(mode);
+      for (let i = 0; i < 4; i++) {
+        advance(1000);
+        follower.pipeline.onGps(fixAt(300 + i * 8, 8, now()));
+      }
+      broker.publish(topics.haz('test-highway-b', CW, 0), staleBand(now(), ageMs, status), true, null);
+      await settle();
+      const frame = follower.pipeline.tick();
+      expect(frame.alert.hazard?.hazardId ?? null).toBe(warned ? 'hz-000003' : null);
+      if (!warned) expect(frame.alert.level).toBe('NONE');
+    });
+  }
 });

@@ -5,6 +5,9 @@
  * - mqtt.js v5, MQTT 5, clientId = Cognito identity id, keepalive 30 s.
  * - Own reconnect loop with exponential backoff and a FRESH presigned URL on every attempt
  *   (presigned URLs expire, so mqtt.js's built-in reconnect, which reuses the URL, is disabled).
+ * - Stall watchdog: a connection that still "looks" open but has delivered nothing for STALL_AFTER_MS
+ *   while we keep publishing (a Drive session hears its own telemetry echo every second) is dead:
+ *   it is dropped and reconnected, so the status (and the Drive screen) stop claiming a live link.
  * - subscribe(topic, schema): incoming messages are validated with the shared @kk/core schemas;
  *   invalid ones are dropped and counted. publish(topic, schema, message) validates before sending.
  * - Connection changes and every message in/out are emitted on the event bus (flight recorder).
@@ -29,6 +32,8 @@ export type RealtimeStatus =
 
 export interface RealtimeState {
   status: RealtimeStatus;
+  /** Device time of the last message received (null before the first). */
+  lastRxMs: number | null;
   identityId: string | null;
   /** Consecutive failed attempts since the last successful connect. */
   attempt: number;
@@ -42,6 +47,7 @@ export interface RealtimeState {
 
 const INITIAL_STATE: RealtimeState = {
   status: 'idle',
+  lastRxMs: null,
   identityId: null,
   attempt: 0,
   lastError: null,
@@ -63,6 +69,15 @@ const MAX_FILTERS_PER_SUBSCRIBE = 8;
 const REASON_SESSION_TAKEN_OVER = 0x8e;
 /** SUBACK return code for a refused subscription. */
 const SUBACK_FAILURE = 128;
+/**
+ * Silence that marks a stalled connection, while we published within STALL_TX_RECENT_MS. A Drive
+ * session receives its own 1 Hz telemetry echo, so 8 s of nothing means the link is gone (MEASURED,
+ * 19 Dec road test: a tablet on a Wi-Fi hotspot in another vehicle received nothing for 13-23 s
+ * before the browser noticed, and showed "connected" all along).
+ */
+export const STALL_AFTER_MS = 8_000;
+const STALL_TX_RECENT_MS = 3_000;
+const STALL_CHECK_MS = 2_000;
 
 export interface PublishOptions {
   qos?: 0 | 1;
@@ -89,6 +104,14 @@ export class RealtimeManager {
   private generation = 0;
   private takenOver = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private watchdog: ReturnType<typeof setInterval> | null = null;
+  private lastRxMs = 0;
+  private lastTxMs = 0;
+  /**
+   * A live (not retained-on-subscribe) message arrived on the current connection: the stall
+   * watchdog arms only then, so a phone that never hears its own echo is never dropped in a loop.
+   */
+  private rxOnConnection = false;
   private listening = false;
   private readonly events: EventBus;
 
@@ -151,6 +174,7 @@ export class RealtimeManager {
     const client = this.client;
     if (!client?.connected) throw new Error('Not connected to AWS IoT Core');
     const payload = JSON.stringify(valid);
+    this.lastTxMs = Date.now();
     await new Promise<void>((resolve, reject) => {
       client.publish(
         topic,
@@ -215,12 +239,15 @@ export class RealtimeManager {
           connectedAtMs: Date.now(),
           nextRetryAtMs: null,
         });
+        this.lastRxMs = Date.now();
+        this.rxOnConnection = false;
+        this.startWatchdog(client);
         this.setStatus('connected');
         const filters = this.allFilters();
         if (filters.length > 0) this.wireSubscribe(filters);
       });
-      client.on('message', (topic, payload) => {
-        if (this.client === client) this.dispatch(topic, payload);
+      client.on('message', (topic, payload, packet) => {
+        if (this.client === client) this.dispatch(topic, payload, packet?.retain === true);
       });
       client.on('disconnect', (packet) => {
         if (packet.reasonCode === REASON_SESSION_TAKEN_OVER) this.takenOver = true;
@@ -231,6 +258,7 @@ export class RealtimeManager {
       client.on('close', () => {
         if (this.client !== client) return;
         this.client = null;
+        this.stopWatchdog();
         client.end(true);
         this.scheduleReconnect();
       });
@@ -270,7 +298,37 @@ export class RealtimeManager {
     }, delay);
   }
 
-  private dispatch(topic: string, payload: Uint8Array): void {
+  /** Drop a connection that went silent while we kept publishing (see STALL_AFTER_MS). */
+  private startWatchdog(client: MqttClient): void {
+    this.stopWatchdog();
+    this.watchdog = setInterval(() => {
+      if (this.client !== client || !client.connected || !this.rxOnConnection) return;
+      const now = Date.now();
+      if (now - this.lastRxMs <= STALL_AFTER_MS || now - this.lastTxMs > STALL_TX_RECENT_MS) return;
+      const silentS = Math.round((now - this.lastRxMs) / 1000);
+      useRealtimeStore.setState({
+        lastError: `No messages for ${silentS} s although sending: connection stalled, reconnecting`,
+      });
+      this.events.emit({
+        type: 'note',
+        tMs: now,
+        text: `mqtt stalled: nothing received for ${silentS} s while publishing; reconnecting`,
+      });
+      this.client = null;
+      this.stopWatchdog();
+      client.end(true);
+      this.scheduleReconnect();
+    }, STALL_CHECK_MS);
+  }
+
+  private stopWatchdog(): void {
+    if (this.watchdog) clearInterval(this.watchdog);
+    this.watchdog = null;
+  }
+
+  private dispatch(topic: string, payload: Uint8Array, retained = false): void {
+    this.lastRxMs = Date.now();
+    if (!retained) this.rxOnConnection = true;
     let json: unknown;
     try {
       json = JSON.parse(decoder.decode(payload));
@@ -299,6 +357,7 @@ export class RealtimeManager {
     useRealtimeStore.setState((s) => ({
       received: s.received + 1,
       droppedInvalid: s.droppedInvalid + (invalid ? 1 : 0),
+      lastRxMs: this.lastRxMs,
     }));
   }
 
@@ -351,6 +410,7 @@ export class RealtimeManager {
   private closeClient(): void {
     const client = this.client;
     this.client = null;
+    this.stopWatchdog();
     if (client) client.end(true);
   }
 

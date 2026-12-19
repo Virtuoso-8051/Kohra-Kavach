@@ -1,7 +1,14 @@
 import { X } from 'lucide-react';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
-/** Full-height bottom sheet (modal dialog) for Drive mode; Escape and the close button dismiss it. */
+/**
+ * Full-height bottom sheet (modal dialog) for Drive mode; Escape and the close button dismiss it.
+ * Rendered into the Drive root (keeps the day/night palette): a sheet opened from a glass card
+ * (backdrop-filter makes the card the containing block of `position: fixed`) would otherwise be
+ * pinned to that card, and a long list (the road chooser with every mapped road) ran off the
+ * screen where nothing could scroll it into view.
+ */
 export function Sheet({
   title,
   onClose,
@@ -16,13 +23,18 @@ export function Sheet({
   testId: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [host] = useState<HTMLElement | null>(() =>
+    typeof document === 'undefined'
+      ? null
+      : (document.querySelector<HTMLElement>('.kk-drive') ?? document.body),
+  );
   useEffect(() => {
     ref.current?.focus();
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-  return (
+  const sheet = (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/40"
       data-testid={testId}
@@ -51,4 +63,5 @@ export function Sheet({
       </div>
     </div>
   );
+  return host ? createPortal(sheet, host) : sheet;
 }

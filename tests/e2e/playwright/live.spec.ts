@@ -155,7 +155,10 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(SHOT_DIR, `${name}.png`) });
 }
 
-type Loopback = { publish: (topic: string, payload: unknown, retain?: boolean) => void };
+type Loopback = {
+  publish: (topic: string, payload: unknown, retain?: boolean) => void;
+  setOnline: (on: boolean) => void;
+};
 
 /**
  * Other phones on the same carriageway, published into the in-page loopback broker (validated
@@ -410,4 +413,37 @@ test('one-tap Start journey: nearest road, Normal mode, SAFE chip and the 2-seco
   await expect(page.getByTestId('drive-start')).toContainText('Start journey');
   expect(seen.presigns).toHaveLength(0);
   expect(seen.uploads).toBe(0);
+});
+
+test('a lost connection during a journey shows "No connection — warnings paused", never SAFE', async ({
+  page,
+  context,
+}) => {
+  // 19 Dec road test: the car's tablet lost its hotspot on every approach and still showed SAFE.
+  test.setTimeout(60_000);
+  await mockBackend(page);
+  await page.goto('/drive?transport=loopback');
+  await page.getByTestId('drive-start').click();
+  await expect(page.getByTestId('drive-stop')).toBeVisible({ timeout: 25_000 });
+  await drive(context, page, 4, 10);
+  const chip = page.getByTestId('safety-chip');
+  const card = page.getByTestId('hazard-card');
+  await expect(chip).toHaveAttribute('data-level', 'SAFE');
+  await expect(card).toHaveAttribute('data-state', 'running');
+
+  await page.evaluate(() =>
+    (window as unknown as { __kkLoopback: Loopback }).__kkLoopback.setOnline(false),
+  );
+  await expect(card).toHaveAttribute('data-state', 'offline', { timeout: 5_000 });
+  await expect(page.getByTestId('hazard-title')).toContainText('No connection');
+  await expect(chip).toHaveAttribute('data-level', 'OFFLINE');
+  await expect(chip).not.toContainText('SAFE');
+  await shot(page, 'v3-drive-phone-offline');
+
+  await page.evaluate(() =>
+    (window as unknown as { __kkLoopback: Loopback }).__kkLoopback.setOnline(true),
+  );
+  await expect(card).toHaveAttribute('data-state', 'running', { timeout: 5_000 });
+  await expect(chip).toHaveAttribute('data-level', 'SAFE');
+  await page.getByTestId('drive-stop').click();
 });

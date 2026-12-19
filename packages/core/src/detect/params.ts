@@ -316,6 +316,11 @@ export const DEMO_DETECT_OVERRIDES = Object.freeze({
   // 3 m/s (11 km/h), not 2: a brisk walker (up to ~2 m/s) must never arm a stop report in FIELD mode.
   stopArmSpeedFogMps: 3,
   stopMinDurationS: 3,
+  // MEASURED (19 Dec road test, bike phone in a pocket): one glitched fix (4.8 -> 0 -> 5.2 m/s,
+  // position lagging with it) fired a GPS-only HARD_BRAKE at these sensitive demo thresholds and the
+  // car behind got 12 s of "Brake!" while the bike accelerated away. Two consecutive fixes reject it;
+  // a real stop is still reported by the stop detector.
+  gpsOnlyConfirmUpdates: 2,
 } satisfies NonNullable<DetectOverrides>);
 
 /** Fastest walking pace (m/s): Normal and Field stop arming must stay above it (real prior speed). */

@@ -184,4 +184,20 @@ describe('pre-flight', () => {
     expect(state('clock')).toBe('bad');
     expect(allGreen(rows)).toBe(false);
   });
+  it('warns when the phone is on Wi-Fi (a hotspot in another vehicle drops on every approach)', () => {
+    const on = (connectionType: string | null) =>
+      evaluatePreflight({ ...green, network: { ...green.network, connectionType } }).find(
+        (r) => r.id === 'net-type',
+      );
+    expect(on('wifi')?.state).toBe('warn');
+    expect(on('wifi')?.hint).toMatch(/mobile data/);
+    expect(on('cellular')?.state).toBe('ok');
+    expect(on('none')?.state).toBe('bad');
+    expect(on(null)).toBeUndefined();
+    expect(
+      allGreen(
+        evaluatePreflight({ ...green, network: { ...green.network, connectionType: 'cellular' } }),
+      ),
+    ).toBe(true);
+  });
 });
