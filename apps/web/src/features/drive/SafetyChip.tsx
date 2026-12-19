@@ -5,19 +5,24 @@ import { t, type Lang, type MsgId } from '../../lib/i18n';
 import { FOLLOW_PARAMS, roundGapM, type FollowState } from '../../live/following';
 import { ds } from './strings';
 
-export type SafetyLevel = 'SAFE' | 'CLOSE' | 'TOO_CLOSE' | 'HAZARD' | 'DANGER';
+export type SafetyLevel = 'SAFE' | 'SAFE_SPEED_ONLY' | 'CLOSE' | 'TOO_CLOSE' | 'HAZARD' | 'DANGER';
 
-/** One glanceable verdict: following distance first, then the stopped-traffic alert, else SAFE. */
-export function safetyLevel(follow: FollowState, alert: AlertLevel): SafetyLevel {
+/**
+ * One glanceable verdict: following distance first, then the stopped-traffic alert, else SAFE.
+ * Without a GPS fix and a match to a mapped road nothing is being watched, so the all-clear is
+ * replaced by the neutral SAFE_SPEED_ONLY (only the safe-speed advice applies).
+ */
+export function safetyLevel(follow: FollowState, alert: AlertLevel, monitored = true): SafetyLevel {
   if (follow.level === 'TOO_CLOSE') return 'TOO_CLOSE';
   if (alert === 'CRITICAL') return 'DANGER';
   if (follow.level === 'CLOSE') return 'CLOSE';
   if (alert !== 'NONE') return 'HAZARD';
-  return 'SAFE';
+  return monitored ? 'SAFE' : 'SAFE_SPEED_ONLY';
 }
 
 const TONE: Record<SafetyLevel, string> = {
   SAFE: 'bg-d-safe text-white',
+  SAFE_SPEED_ONLY: 'border border-d-border bg-d-surface text-d-text',
   CLOSE: 'bg-d-warning text-[#1a1100]',
   HAZARD: 'bg-d-warning text-[#1a1100]',
   TOO_CLOSE: 'bg-d-critical text-white',
@@ -29,12 +34,15 @@ export function SafetyChip({
   lang,
   follow,
   alert,
+  monitored = true,
 }: {
   lang: Lang;
   follow: FollowState;
   alert: AlertLevel;
+  /** A GPS fix matched to a mapped road: only then can SAFE be claimed. */
+  monitored?: boolean;
 }) {
-  const level = safetyLevel(follow, alert);
+  const level = safetyLevel(follow, alert, monitored);
   const keep =
     follow.recommendedGapM !== null
       ? ds(lang, 'keepGap', { m: roundGapM(follow.recommendedGapM) })
@@ -44,16 +52,25 @@ export function SafetyChip({
   const title =
     level === 'SAFE'
       ? ds(lang, 'safeState')
-      : level === 'TOO_CLOSE'
-        ? ds(lang, 'tooClose')
-        : level === 'CLOSE'
-          ? ds(lang, 'keepBack')
-          : t(lang, `drive.${alert.toLowerCase()}.title` as MsgId);
+      : level === 'SAFE_SPEED_ONLY'
+        ? ds(lang, 'safeSpeedOnly')
+        : level === 'TOO_CLOSE'
+          ? ds(lang, 'tooClose')
+          : level === 'CLOSE'
+            ? ds(lang, 'keepBack')
+            : t(lang, `drive.${alert.toLowerCase()}.title` as MsgId);
   const sub =
     level === 'CLOSE' || level === 'TOO_CLOSE'
       ? `${gapS ?? ''} · ${keep}`
-      : `${ds(lang, 'safeDistance')}: ${keep}`;
-  const Icon = level === 'SAFE' ? ShieldCheck : level === 'HAZARD' ? TriangleAlert : ShieldAlert;
+      : level === 'SAFE_SPEED_ONLY'
+        ? ds(lang, 'noRoadShort')
+        : `${ds(lang, 'safeDistance')}: ${keep}`;
+  const Icon =
+    level === 'SAFE' || level === 'SAFE_SPEED_ONLY'
+      ? ShieldCheck
+      : level === 'HAZARD'
+        ? TriangleAlert
+        : ShieldAlert;
   return (
     <div
       role="status"

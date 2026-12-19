@@ -1,5 +1,5 @@
 /**
- * KkPipeline: the real-time pipeline (plan §3.2 paths 2-4, §6.4-6.6, §6.9, §6.11, milestone M2).
+ * KkPipeline: the real-time pipeline (fusion, stream, data lake, alerts and recording ingest).
  *
  *   kk/v1/rep/#  --IoT Rule--> Fusion Lambda --> Hazards (#fusion item) --> retained kk/v1/haz/*
  *                                            \-> EventBridge bus kavach-events (IncidentOpened)
@@ -40,7 +40,7 @@ export interface PipelineStackProps extends StackProps {
   ghostFleetRoleId: string;
 }
 
-/** Provisioned shards. Never on-demand Advantage (account-level minimum billing, research/07 D4). */
+/** Provisioned shards. Never on-demand Advantage: it carries an account-level minimum charge that provisioned shards avoid. */
 export const STREAM_SHARDS = 1;
 export const LAKE_RETENTION_DAYS = 14;
 export const LAKE_PREFIX = 'raw/';

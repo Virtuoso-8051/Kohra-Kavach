@@ -9,7 +9,7 @@ import { bus } from '../lib/events/bus';
 import {
   fetchCorridor,
   loadCorridorIndex,
-  resolveCorridorId,
+  resolveStartCorridorId,
   type CorridorIndexEntry,
 } from '../lib/corridors';
 import { realtime } from '../lib/realtime';
@@ -181,7 +181,7 @@ export async function selectCorridor(
   const index = useLiveStore.getState().index ?? (await loadCorridorIndex().catch(() => null));
   if (!index) return null;
   const fix = useSensorStore.getState().gps.last;
-  const id = resolveCorridorId(settings.corridor, index, fix);
+  const id = await resolveStartCorridorId(settings.corridor, index, fix);
   const current = useLiveStore.getState().corridor;
   if (current?.id === id) return current;
   try {

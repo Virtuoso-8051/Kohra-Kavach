@@ -2,7 +2,8 @@
  * Navigation state for Drive ("Where to?"): the destination, the calculated route and live progress
  * along it. Follows the GPS store while a route exists, reroutes when off the route, and never
  * blocks the Kohra Kavach session: navigation and hazard alerts run side by side.
- * Nothing here is stored or uploaded; the destination lives only in memory for this page.
+ * Nothing here is stored or uploaded; the destination lives only in memory and Drive clears it
+ * (clearNavigation, from resetDriveStore) when the page is left.
  */
 import { create } from 'zustand';
 import { useSensorStore } from '../../../live/sensorHub';

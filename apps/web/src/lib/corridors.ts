@@ -6,6 +6,7 @@
 import { haversineM, loadCorridor } from '@kk/core/geo';
 import type { Corridor } from '@kk/core/protocol';
 import { z } from 'zod';
+import { distanceToCorridorM } from '../live/corridorAuto';
 
 export const CorridorIndexEntry = z.object({
   id: z.string(),
@@ -18,10 +19,12 @@ export type CorridorIndexEntry = z.infer<typeof CorridorIndexEntry>;
 
 const CorridorIndex = z.object({ v: z.literal(1), corridors: z.array(CorridorIndexEntry) });
 
-/** Corridor used for the field test when nothing better is known (plan §14: City Highway A). */
+/** Corridor used for the field test when nothing better is known (City, Highway A). */
 export const DEFAULT_CORRIDOR_ID = 'test-highway-b';
 /** Auto-select picks the nearest corridor only if the first fix is within this distance of its box. */
 export const AUTO_SELECT_MAX_M = 25_000;
+/** A start fix this close to a carriageway line decides the corridor (overlapping boxes cannot). */
+export const START_ON_ROAD_M = 100;
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 const defaultFetch: FetchLike = (input, init) => fetch(input, init);
@@ -85,6 +88,49 @@ export function nearestCorridor(
     if (d <= maxM && (!best || d < best.distanceM)) best = { entry, distanceM: d };
   }
   return best;
+}
+
+/**
+ * Start-of-journey corridor by true distance to the carriageway lines (bounding boxes of nearby
+ * corridors overlap, so a box tie says nothing). Corridors within `maxM` of the fix are loaded and
+ * the closest line within START_ON_ROAD_M wins; otherwise the nearest-box answer of `nearestCorridor`
+ * is returned (as before). A corridor that fails to load is skipped.
+ */
+export async function nearestCorridorByRoad(
+  entries: readonly CorridorIndexEntry[],
+  lat: number,
+  lon: number,
+  load: (id: string) => Promise<Corridor> = fetchCorridor,
+  maxM: number = AUTO_SELECT_MAX_M,
+): Promise<{ entry: CorridorIndexEntry; distanceM: number } | null> {
+  const candidates = entries.filter((e) => distanceToBboxM(lat, lon, e.bbox) <= maxM);
+  const loaded = await Promise.all(
+    candidates.map(async (entry) => {
+      try {
+        return { entry, distanceM: distanceToCorridorM(await load(entry.id), lat, lon) };
+      } catch {
+        return null;
+      }
+    }),
+  );
+  let best: { entry: CorridorIndexEntry; distanceM: number } | null = null;
+  for (const c of loaded)
+    if (c && c.distanceM <= START_ON_ROAD_M && (!best || c.distanceM < best.distanceM)) best = c;
+  return best ?? nearestCorridor(entries, lat, lon, maxM);
+}
+
+/** `resolveCorridorId` with the road-distance choice for Automatic (used when a journey starts). */
+export async function resolveStartCorridorId(
+  choice: string,
+  entries: readonly CorridorIndexEntry[],
+  fix: { lat: number; lon: number } | null,
+  load: (id: string) => Promise<Corridor> = fetchCorridor,
+): Promise<string> {
+  if (choice === 'auto' && fix) {
+    const near = await nearestCorridorByRoad(entries, fix.lat, fix.lon, load);
+    if (near) return near.entry.id;
+  }
+  return resolveCorridorId(choice, entries, fix);
 }
 
 /** Corridor to use: the explicit choice, else the nearest to the fix, else the field-test default. */
