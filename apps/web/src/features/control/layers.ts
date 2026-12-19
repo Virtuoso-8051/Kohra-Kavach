@@ -114,6 +114,7 @@ export function roadData(corridor: Corridor): PathDatum[] {
 
 /** Display names for the roads we ship; anything else falls back to the corridor's own name. */
 const CORRIDOR_LABELS: Record<string, string> = {
+  'nh22-east': 'NH-22 · Anisabad–Punpun — test route',
   'patna-gaya': 'NH-22 · Sipara–Parsa — test route',
   'pupun-road': 'Punpun Road · Sipara — test route',
   'yamuna-exp': 'Yamuna Expressway — demo corridor',

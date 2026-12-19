@@ -19,7 +19,9 @@ import { vehicleBook } from './vehicles';
 
 export type MapStyleKind = 'satellite' | 'light';
 
-export const DEFAULT_CORRIDOR_ID = 'patna-gaya';
+/** First is the default; later ones are used when the served corridor index does not have it. */
+export const PREFERRED_CORRIDORS = ['nh22-east', 'patna-gaya'] as const;
+export const DEFAULT_CORRIDOR_ID: string = PREFERRED_CORRIDORS[0];
 
 /** auto: drift to wherever the action is. vehicle: navigation-style chase of one vehicle. off: free camera. */
 export type FollowMode = 'auto' | 'vehicle' | 'off';

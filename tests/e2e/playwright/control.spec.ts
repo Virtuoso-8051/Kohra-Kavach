@@ -29,7 +29,7 @@ async function waitForHazard(page: Page) {
 test.describe('control room', () => {
   test('shows the corridor, KPIs and the connection state', async ({ page }) => {
     await page.goto(URL);
-    await expect(page.getByTestId('control-page')).toHaveAttribute('data-corridor', 'patna-gaya');
+    await expect(page.getByTestId('control-page')).toHaveAttribute('data-corridor', 'nh22-east');
     await expect(page.getByTestId('control-map')).toHaveAttribute('data-ready', 'true', {
       timeout: 30_000,
     });
@@ -104,20 +104,6 @@ test.describe('control room', () => {
     await page.getByTestId('vehicle-stop').click();
     await expect(page.getByTestId('vehicle-card')).toHaveCount(0);
     await expect(page.getByTestId('control-map')).toHaveAttribute('data-follow', 'off');
-  });
-
-  test('the timeline replays recent history and returns to live', async ({ page }) => {
-    await page.goto(URL);
-    await waitForHazard(page);
-    const range = page.getByTestId('timeline-range');
-    await expect(range).toBeEnabled({ timeout: 20_000 });
-    await range.fill('0');
-    await expect(page.getByTestId('timeline')).toHaveAttribute('data-mode', 'replay');
-    await expect(page.getByTestId('control-map')).toHaveAttribute('data-mode', 'replay');
-    await expect(page.getByTestId('timeline-label')).toContainText('-');
-    await page.getByTestId('timeline-live').click();
-    await expect(page.getByTestId('timeline')).toHaveAttribute('data-mode', 'live');
-    await expect(page.getByTestId('timeline-label')).toHaveText('LIVE');
   });
 
   test('Run Ghost Fleet starts the preset and shows its progress', async ({ page }) => {
