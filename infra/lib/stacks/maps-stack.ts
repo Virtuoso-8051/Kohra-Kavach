@@ -20,6 +20,19 @@ export interface MapsStackProps extends StackProps {
  */
 export const MAP_KEY_ACTIONS = ['geo-maps:GetTile', 'geo-maps:GetStaticMap'] as const;
 
+/**
+ * Drive navigation ("Where to?"): destination search and car routes, called from the browser with
+ * the same referrer-restricted key (Places v2 and Routes v2 accept API keys; resources are the
+ * provider/default ARNs of each service).
+ */
+export const NAV_KEY_ACTIONS = [
+  'geo-places:Autocomplete',
+  'geo-places:Suggest',
+  'geo-places:GetPlace',
+  'geo-places:Geocode',
+  'geo-routes:CalculateRoutes',
+] as const;
+
 export class MapsStack extends Stack {
   readonly keyName: string;
 
@@ -28,14 +41,17 @@ export class MapsStack extends Stack {
 
     const key = new CfnAPIKey(this, 'MapsApiKey', {
       keyName: 'kohra-kavach-maps',
-      description: 'Kohra Kavach web app: map styles and tiles (referrer-restricted)',
+      description:
+        'Kohra Kavach web app: map tiles, place search and car routes (referrer-restricted)',
       noExpiry: true,
       // Allow restriction updates and stack deletion even when the key was used recently.
       forceUpdate: true,
       forceDelete: true,
       restrictions: {
-        allowActions: [...MAP_KEY_ACTIONS],
-        allowResources: [`arn:${this.partition}:geo-maps:${this.region}::provider/default`],
+        allowActions: [...MAP_KEY_ACTIONS, ...NAV_KEY_ACTIONS],
+        allowResources: ['geo-maps', 'geo-places', 'geo-routes'].map(
+          (svc) => `arn:${this.partition}:${svc}:${this.region}::provider/default`,
+        ),
         allowReferers: props.referers,
       },
     });

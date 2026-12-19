@@ -6,7 +6,7 @@
  * queue tail of the hazard ahead as a pulsing red sphere and the road between us coloured by alert
  * level. Loaded lazily (MapLibre is large). All geometry comes from @kk/core.
  */
-import { carriagewayOf, pointAtChainage, slicePolyline } from '@kk/core/geo';
+import { carriagewayOf, pointAtChainage, projectToPolyline, slicePolyline } from '@kk/core/geo';
 import type { AlertLevel, Corridor } from '@kk/core/protocol';
 import { Layers, LocateFixed } from 'lucide-react';
 import {
@@ -24,6 +24,7 @@ import { useEffect, useRef, useState } from 'react';
 import { distanceParts } from '../../lib/format';
 import type { Lang } from '../../lib/i18n';
 import { useTrafficStore } from '../../live/traffic';
+import type { NavRoute } from './nav/locationApi';
 import { ds } from './strings';
 import './drive.css';
 
@@ -45,6 +46,10 @@ export const LEVEL_COLOR: Record<AlertLevel, string> = {
 };
 
 const MY_ROAD = '#2f6fed';
+/** Navigation route ("Where to?"), drawn under the Kohra Kavach road so protected parts show as a stripe. */
+const NAV_ROUTE = '#1a73e8';
+/** Snap my arrow onto the navigation route when the fix is this close to it (m). */
+const NAV_SNAP_M = 30;
 const OTHER_ROAD = '#9aa6b5';
 /** Pitch of the navigation camera (degrees). */
 const NAV_PITCH = 60;
@@ -68,6 +73,9 @@ export interface DriveMapProps {
   /** Overlay footprint, for the camera padding and the auto-zoom that keeps the queue in view. */
   obstruct: Obstruction;
   night: boolean;
+  /** Navigation route to the chosen destination (null: no destination). */
+  navRoute?: NavRoute | null;
+  destination?: { lat: number; lon: number } | null;
 }
 
 type Feature = GeoJSON.Feature<GeoJSON.Geometry>;
@@ -75,6 +83,26 @@ const fc = (features: Feature[]): GeoJSON.FeatureCollection => ({
   type: 'FeatureCollection',
   features,
 });
+function corridorData(corridor: Corridor): GeoJSON.FeatureCollection {
+  return fc(
+    corridor.carriageways.map((c) => ({
+      type: 'Feature',
+      properties: { cw: c.id },
+      geometry: { type: 'LineString', coordinates: c.coords.map((p) => [p[0], p[1]]) },
+    })),
+  );
+}
+function navData(route: NavRoute | null): GeoJSON.FeatureCollection {
+  return route
+    ? fc([
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'LineString', coordinates: route.coords.map((p) => [p[0], p[1]]) },
+        },
+      ])
+    : fc([]);
+}
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const angleDiff = (a: number, b: number) => ((((b - a) % 360) + 540) % 360) - 180;
 
@@ -110,6 +138,27 @@ const VEH_HTML = `
   <span class="kk-veh-ball"></span>
   <span class="kk-veh-label"></span>
 </div>`;
+
+const DEST_HTML = `
+<div class="kk-dest" data-testid="map-destination" aria-hidden="true">
+  <svg viewBox="0 0 32 44" width="34" height="46"><path d="M16 1C7.7 1 1 7.6 1 15.9 1 27 16 43 16 43s15-16 15-27.1C31 7.6 24.3 1 16 1z" fill="#e5484d" stroke="#fff" stroke-width="2.5"/><circle cx="16" cy="16" r="5.5" fill="#fff"/></svg>
+</div>`;
+
+function routeBounds(
+  coords: readonly (readonly [number, number])[],
+): [number, number, number, number] {
+  let w = Infinity;
+  let s = Infinity;
+  let e = -Infinity;
+  let n = -Infinity;
+  for (const [lon, lat] of coords) {
+    if (lon < w) w = lon;
+    if (lon > e) e = lon;
+    if (lat < s) s = lat;
+    if (lat > n) n = lat;
+  }
+  return [w, s, e, n];
+}
 
 const TAIL_HTML = `
 <div class="kk-veh kk-tail" data-testid="map-tail" data-kind="stopped">
@@ -196,11 +245,11 @@ export default function DriveMap(props: DriveMapProps) {
   const styleRef = useRef(styleFor);
   const { corridor, lang } = props;
 
-  // ---- map instance (once per corridor)
+  // ---- map instance (once: a corridor switch during a journey only swaps the road data)
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const [w, s, e, n] = corridor.bbox;
+    const [w, s, e, n] = propsRef.current.corridor.bbox;
     let m: MapLibreMap;
     try {
       m = new MapLibreMap({
@@ -246,17 +295,26 @@ export default function DriveMap(props: DriveMapProps) {
       if (m.getSource('kk-corridor')) return;
       m.addSource('kk-corridor', {
         type: 'geojson',
-        data: fc(
-          corridor.carriageways.map((c) => ({
-            type: 'Feature',
-            properties: { cw: c.id },
-            geometry: { type: 'LineString', coordinates: c.coords.map((p) => [p[0], p[1]]) },
-          })),
-        ),
+        data: corridorData(propsRef.current.corridor),
       });
       m.addSource('kk-route', { type: 'geojson', data: fc([]) });
+      m.addSource('kk-nav', { type: 'geojson', data: navData(propsRef.current.navRoute ?? null) });
       const widths = (a: number, b: number, c: number) =>
         ['interpolate', ['linear'], ['zoom'], 8, a, 14, b, 18, c] as unknown as number;
+      m.addLayer({
+        id: 'kk-nav-casing',
+        type: 'line',
+        source: 'kk-nav',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#ffffff', 'line-width': widths(6, 15, 36), 'line-opacity': 0.95 },
+      });
+      m.addLayer({
+        id: 'kk-nav',
+        type: 'line',
+        source: 'kk-nav',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': NAV_ROUTE, 'line-width': widths(4, 11, 28), 'line-opacity': 0.9 },
+      });
       m.addLayer({
         id: 'kk-corridor-casing',
         type: 'line',
@@ -322,7 +380,30 @@ export default function DriveMap(props: DriveMapProps) {
       setReady(false);
       m.remove();
     };
-  }, [corridor]);
+  }, []);
+
+  // ---- road geometry (the automatic road choice can switch corridor mid-journey)
+  useEffect(() => {
+    if (!map || !ready) return;
+    (map.getSource('kk-corridor') as GeoJSONSource | undefined)?.setData(corridorData(corridor));
+  }, [map, ready, corridor]);
+
+  // ---- navigation route and destination pin
+  const navRoute = props.navRoute ?? null;
+  const destination = props.destination ?? null;
+  useEffect(() => {
+    if (!map || !ready) return;
+    (map.getSource('kk-nav') as GeoJSONSource | undefined)?.setData(navData(navRoute));
+  }, [map, ready, navRoute]);
+  useEffect(() => {
+    if (!map || !destination) return;
+    const mk = new Marker({ element: el(DEST_HTML), anchor: 'bottom', pitchAlignment: 'viewport' })
+      .setLngLat([destination.lon, destination.lat])
+      .addTo(map);
+    return () => {
+      mk.remove();
+    };
+  }, [map, destination]);
 
   // ---- basemap switch (light / dark / satellite)
   useEffect(() => {
@@ -357,7 +438,7 @@ export default function DriveMap(props: DriveMapProps) {
       return;
     }
     const c = map.getContainer();
-    const [w, s, e, n] = corridor.bbox;
+    const [w, s, e, n] = navRoute ? routeBounds(navRoute.coords) : corridor.bbox;
     map.fitBounds([w, s, e, n], {
       padding: overviewPadding(c.clientWidth, c.clientHeight, {
         top: oTop,
@@ -368,7 +449,7 @@ export default function DriveMap(props: DriveMapProps) {
       bearing: 0,
       duration: 800,
     });
-  }, [map, running, corridor, oTop, oBottom, oLeft]);
+  }, [map, running, corridor, navRoute, oTop, oBottom, oLeft]);
 
   // ---- the animation loop: interpolation, markers, camera
   useEffect(() => {
@@ -403,6 +484,8 @@ export default function DriveMap(props: DriveMapProps) {
       tailText: '',
       tailLevel: '',
       fitZoom: 20,
+      meKey: '',
+      snap: null as { lat: number; lon: number; bearing: number } | null,
     };
     let raf = 0;
     let last = performance.now();
@@ -436,14 +519,28 @@ export default function DriveMap(props: DriveMapProps) {
       } else if (p.me) {
         st.r = null;
         st.cw = null;
-        if (st.lat === null || st.lon === null) {
-          st.lat = p.me.lat;
-          st.lon = p.me.lon;
-        } else {
-          st.lat += (p.me.lat - st.lat) * k;
-          st.lon += (p.me.lon - st.lon) * k;
+        // Off the Kohra Kavach road: follow the navigation route when the fix is on it.
+        const meKey = `${p.me.lat}:${p.me.lon}:${p.navRoute ? p.navRoute.coords.length : 0}`;
+        if (meKey !== st.meKey) {
+          st.meKey = meKey;
+          st.snap = null;
+          if (p.navRoute) {
+            const pr = projectToPolyline(p.navRoute, p.me.lat, p.me.lon);
+            if (pr.distanceM <= NAV_SNAP_M)
+              st.snap = { lat: pr.lat, lon: pr.lon, bearing: pr.segBearingDeg };
+          }
         }
-        if (p.me.headingDeg !== null && p.speedMps >= 1) roadBearing = p.me.headingDeg;
+        const tLat = st.snap?.lat ?? p.me.lat;
+        const tLon = st.snap?.lon ?? p.me.lon;
+        if (st.lat === null || st.lon === null) {
+          st.lat = tLat;
+          st.lon = tLon;
+        } else {
+          st.lat += (tLat - st.lat) * k;
+          st.lon += (tLon - st.lon) * k;
+        }
+        if (st.snap && p.speedMps >= 1) roadBearing = st.snap.bearing;
+        else if (p.me.headingDeg !== null && p.speedMps >= 1) roadBearing = p.me.headingDeg;
       }
       const hasMe = st.lat !== null && st.lon !== null;
       if (roadBearing !== null)

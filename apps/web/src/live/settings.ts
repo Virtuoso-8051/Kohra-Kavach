@@ -1,6 +1,7 @@
 /**
- * Test-mode settings chosen on the phone (developer sheet), remembered between visits. There is no
- * Lead/Follower role: every phone reports its own stops and is warned about stops ahead.
+ * Drive settings remembered between visits: the road choice (the "Road" chip before Start, also in
+ * the Test-mode sheet) and the Test-mode thresholds. There is no Lead/Follower role: every phone
+ * reports its own stops and is warned about stops ahead.
  */
 import { create } from 'zustand';
 import type { LiveMode } from './pipeline';
@@ -8,7 +9,10 @@ import type { LiveMode } from './pipeline';
 export interface LiveSettings {
   /** Drive is always live since v3 (the scripted demo has no UI entry); kept for stored settings. */
   source: 'demo' | 'live';
-  /** 'auto' = nearest corridor to the first GPS fix (default: test-highway-b). */
+  /**
+   * 'auto' = the corridor I am on (nearest to the first fix, then followed during the journey);
+   * otherwise a fixed corridor id.
+   */
   corridor: string;
   mode: LiveMode;
   /** Always 'auto' (map matching decides the carriageway); kept for the pipeline's test hook. */
@@ -16,6 +20,11 @@ export interface LiveSettings {
 }
 
 const KEY = 'kk.live.settings';
+/**
+ * Stored format version. v2 (19 Dec): the road became a visible choice with Automatic as default, so
+ * a road fixed in an older Test-mode sheet is not silently forced on a normal journey.
+ */
+const VERSION = 2;
 const DEFAULTS: LiveSettings = {
   source: 'live',
   corridor: 'auto',
@@ -27,11 +36,11 @@ function read(): LiveSettings {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return DEFAULTS;
-    const v = JSON.parse(raw) as Partial<LiveSettings>;
+    const v = JSON.parse(raw) as Partial<LiveSettings> & { v?: number };
     return {
       source: 'live',
       corridor:
-        typeof v.corridor === 'string' && /^[a-z0-9-]{1,32}$/.test(v.corridor)
+        v.v === VERSION && typeof v.corridor === 'string' && /^[a-z0-9-]{1,32}$/.test(v.corridor)
           ? v.corridor
           : 'auto',
       mode: v.mode === 'WALKING' || v.mode === 'NORMAL' ? v.mode : 'FIELD',
@@ -54,7 +63,7 @@ export const useLiveSettings = create<SettingsStore>((set, get) => ({
     set(patch);
     const { source, corridor, mode, cw } = get();
     try {
-      localStorage.setItem(KEY, JSON.stringify({ source, corridor, mode, cw }));
+      localStorage.setItem(KEY, JSON.stringify({ v: VERSION, source, corridor, mode, cw }));
     } catch {
       /* storage unavailable */
     }
