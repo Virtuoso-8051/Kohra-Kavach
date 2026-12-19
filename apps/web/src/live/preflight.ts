@@ -40,6 +40,8 @@ export interface PreflightInputs {
     rttMs: number | null;
     lost: number;
     lastError: string | null;
+    /** Network Information API `type` (Chrome on Android: 'wifi', 'cellular', ...); absent = unknown. */
+    connectionType?: string | null;
   };
   clock: { offsetMs: number; rttMs: number } | null;
   clockError: string | null;
@@ -138,6 +140,20 @@ export function evaluatePreflight(i: PreflightInputs): CheckRow[] {
             ? 'ok'
             : 'warn',
     );
+
+  // 19 Dec road test: the car's tablet used a Wi-Fi hotspot from a phone on the bike ahead, so it
+  // went offline on every approach and heard no warning. Say so before the drive starts.
+  const ct = n.transport === 'mqtt' ? (n.connectionType ?? null) : null;
+  if (ct === 'wifi')
+    row(
+      'net-type',
+      'Internet',
+      'Wi-Fi',
+      'warn',
+      'a hotspot in another vehicle drops when it drives away: use this device’s own mobile data',
+    );
+  else if (ct === 'cellular') row('net-type', 'Internet', 'Mobile data', 'ok');
+  else if (ct === 'none') row('net-type', 'Internet', 'None', 'bad', 'turn on mobile data');
 
   row(
     'clock',

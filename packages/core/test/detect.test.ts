@@ -105,6 +105,8 @@ interface TraceOptions {
   accelNoiseMps2?: number;
   /** Phase of the 1 Hz GPS fixes, seconds. */
   gpsPhaseS?: number;
+  /** Error added to the measured forward acceleration only (e.g. a phone shuffling in a pocket). */
+  accelBias?: (tS: number) => number;
 }
 
 /** Simulate a drive along the 'sb' carriageway: 1 Hz GPS fixes and 50 Hz phone motion rows. */
@@ -132,7 +134,7 @@ function trace(o: TraceOptions): DetectorInput[] {
     if (v <= 0 && a < 0) a = 0;
     if (o.motion !== false && t >= nextMotion - 1e-9) {
       nextMotion += 0.02;
-      const acc = apply(R, [a, 0, 0]).map((x) => x + noiseA * normal(rng)) as unknown as Vec3;
+      const acc = apply(R, [a + (o.accelBias?.(t) ?? 0), 0, 0]).map((x) => x + noiseA * normal(rng)) as unknown as Vec3;
       const tMs = T0 + Math.round(t * 1000);
       const batch: MotionBatch = {
         type: 'motion',
@@ -508,6 +510,38 @@ describe('HazardEventDetector: synthetic drives', () => {
     const ev = firstBrake(events);
     expect(ev).toBeDefined();
     expect(ev!.tSampleMs - (T0 + ONSET_S * 1000)).toBeLessThanOrEqual(4000);
+  });
+
+  it('Field (demo) thresholds ignore a one-fix GPS speed glitch (19 Dec road test: 4.8 -> 0 -> 5.2 m/s)', () => {
+    const demo = detectParams(DEMO_DETECT_OVERRIDES);
+    // A bike in GPS-only mode: up to 18 km/h, cruise, one glitched fix at 30 s, a real stop at 45 s.
+    const v18 = 18 / 3.6;
+    const profile = (tS: number, v: number) => (tS < 45 ? (v < v18 ? 1 : 0) : -1.5);
+    const inputs = trace({ seed: 63, accel: profile, durationS: 60, motion: false });
+    const glitch = inputs.findIndex((x) => x.type === 'gps' && (x.fixMs ?? x.tMs) >= T0 + 30_000);
+    const fix = inputs[glitch] as GpsSample;
+    inputs[glitch] = { ...fix, speedMps: 0, headingDeg: null };
+    const kinds = (params: ReturnType<typeof detectParams>) => run(inputs, { params }).events.map((e) => e.kind);
+    // The old single-fix confirmation took the glitch for a hard brake...
+    expect(kinds({ ...demo, gpsOnlyConfirmUpdates: 1 })).toContain('HARD_BRAKE');
+    // ...two consecutive fixes reject it; the real stop is still reported once.
+    expect(kinds(demo)).toEqual(['STOPPED']);
+  });
+
+  it('a stop is reported on time even when pocket accelerometer noise holds the fused speed up (GPS Doppler decides standstill)', () => {
+    const demo = detectParams(DEMO_DETECT_OVERRIDES);
+    // Calibrated (FUSED), brake at 3 m/s² from 80 km/h: standstill at about 47.4 s. After that the
+    // phone "accelerates" by itself (a phone shuffling in a pocket), true speed 0, GPS Doppler ~0.
+    const stopS = ONSET_S + CRUISE / 3;
+    const profile = (tS: number, v: number) => (tS < ONSET_S ? warmup(tS, v) : -3);
+    const bias = (tS: number) => (tS > stopS + 0.5 ? 1.2 : 0);
+    const { events } = run(trace({ seed: 64, accel: profile, durationS: 65, accelBias: bias }), { params: demo });
+    const stop = events.find((e) => e.kind === 'STOPPED');
+    expect(stop).toBeDefined();
+    expect(stop!.mode).toBe('FUSED');
+    // stopMinDurationS (3 s) after the standstill plus at most one GPS interval.
+    expect((stop!.tSampleMs - T0) / 1000).toBeLessThan(stopS + demo.stopMinDurationS + 1.5);
+    expect(stop!.speedMps).toBeLessThan(demo.stopSpeedMps);
   });
 
   it('demo overrides catch a normal stop at 25 km/h on the test road', () => {

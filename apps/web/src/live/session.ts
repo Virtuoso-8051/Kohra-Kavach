@@ -61,6 +61,8 @@ export interface LiveUiState {
   stats: LiveStats | null;
   /** Last detection on this phone (toast). */
   detect: { kind: string; published: boolean; atMs: number } | null;
+  /** Loopback transport only: the simulated link is up (e2e tests switch it off to test offline). */
+  loopbackOnline: boolean;
   syncs: number;
   error: string | null;
 }
@@ -81,6 +83,7 @@ export const useLiveStore = create<LiveUiState>(() => ({
   recording: false,
   stats: null,
   detect: null,
+  loopbackOnline: true,
   syncs: 0,
   error: null,
 }));
@@ -225,12 +228,18 @@ export async function startLive(
   let transport: LiveTransport = mqttTransport;
   if (lb) {
     const broker = (loopback ??= new LoopbackBroker());
-    transport = new LoopbackTransport(broker, bus);
+    const lbTransport = new LoopbackTransport(broker, bus);
+    transport = lbTransport;
+    useLiveStore.setState({ loopbackOnline: true });
     // Test hook (loopback only): other "phones" publish into the in-page broker. Messages are still
-    // validated against the core schemas on delivery.
+    // validated against the core schemas on delivery. setOnline(false) simulates a lost link.
     (window as unknown as { __kkLoopback?: unknown }).__kkLoopback = {
       publish: (topic: string, payload: unknown, retain = false) =>
         broker.publish(topic, payload, retain, bus),
+      setOnline: (on: boolean) => {
+        lbTransport.online = on;
+        useLiveStore.setState({ loopbackOnline: on });
+      },
     };
   }
   let sid = randomId('s-');

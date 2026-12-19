@@ -38,6 +38,20 @@ const S = {
     hi: 'अभी GPS नहीं मिला — फिर भी शुरू किया। फ़ोन विंडस्क्रीन के पास रखें।',
   },
   safeState: { en: 'SAFE', hi: 'सुरक्षित' },
+  offlineTitle: {
+    en: 'No connection — warnings paused',
+    hi: 'कनेक्शन नहीं — चेतावनियाँ रुकी हैं',
+  },
+  offlineBody: {
+    en: 'Cannot hear the vehicles ahead until the internet is back. Drive with extra care.',
+    hi: 'इंटरनेट लौटने तक आगे के वाहनों की सूचना नहीं मिलेगी। अधिक सावधानी से चलें।',
+  },
+  offlineStale: {
+    en: 'No connection: this warning may be out of date',
+    hi: 'कनेक्शन नहीं: यह चेतावनी पुरानी हो सकती है',
+  },
+  offlineChip: { en: 'Offline', hi: 'ऑफ़लाइन' },
+  offlineChipSub: { en: 'Warnings paused', hi: 'चेतावनियाँ रुकी हैं' },
   safeSpeedOnly: { en: 'Safe speed only', hi: 'केवल सुरक्षित गति' },
   noRoadShort: { en: 'No road match or GPS', hi: 'सड़क या GPS नहीं मिला' },
   safeDistance: { en: 'Safe distance', hi: 'सुरक्षित दूरी' },

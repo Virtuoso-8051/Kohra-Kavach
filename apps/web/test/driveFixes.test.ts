@@ -162,3 +162,16 @@ describe('safety verdict without a match', () => {
     expect(safetyLevel(clear, 'CRITICAL', false)).toBe('DANGER');
   });
 });
+
+describe('safety chip without a live connection (19 Dec road test)', () => {
+  it('never claims SAFE while offline, but alerts and following distance still win', () => {
+    const clear = { level: 'OK' } as unknown as FollowState;
+    expect(safetyLevel(clear, 'NONE', true, false)).toBe('SAFE');
+    expect(safetyLevel(clear, 'NONE', true, true)).toBe('OFFLINE');
+    expect(safetyLevel(clear, 'NONE', false, true)).toBe('OFFLINE');
+    expect(safetyLevel(clear, 'CRITICAL', true, true)).toBe('DANGER');
+    expect(safetyLevel(clear, 'WARNING', true, true)).toBe('HAZARD');
+    const tooClose = { level: 'TOO_CLOSE' } as unknown as FollowState;
+    expect(safetyLevel(tooClose, 'NONE', true, true)).toBe('TOO_CLOSE');
+  });
+});

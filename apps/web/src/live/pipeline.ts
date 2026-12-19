@@ -106,6 +106,14 @@ export const LIVE_TUNING = {
   selfRadiusMaxM: 15,
   /** Fog mode turns on below this visibility (plan §6.6). */
   fogModeBelowM: 1_000,
+  /**
+   * Test modes (Field, Walking) forget a fused hazard whose last report is older than this, whatever
+   * its status: takes are repeated on the same stretch within minutes, and on the 19 Dec road test
+   * the previous take's stop (CONFIRMED / CLEARING, last report 284-314 s old, its phones long gone)
+   * warned the next take. Normal journeys keep the fusion's own clearing (a real queue can stand
+   * for many minutes). Equals the fast-path lifetime: in a test nothing older than 3 minutes alerts.
+   */
+  testHazardMaxAgeMs: 180_000,
 } as const;
 
 /** Clock of the pipeline: server-time estimate (Cristian) plus the current offset, if known. */
@@ -194,15 +202,21 @@ export class HazardBook {
   /**
    * Hazards to evaluate. `isOwn` marks fused hazards this phone is part of: they are not returned,
    * but still cover raw reports (I am in that queue). A CANDIDATE whose last report is older than
-   * the fast-path lifetime is stale (e.g. left over from an earlier take): ignored entirely.
+   * the fast-path lifetime is stale (e.g. left over from an earlier take): ignored entirely, and so
+   * is any fused hazard whose last report is older than `maxReportAgeMs` (test modes).
    */
-  list(nowMs: number, isOwn: (h: HazardState) => boolean = () => false): BookHazard[] {
+  list(
+    nowMs: number,
+    isOwn: (h: HazardState) => boolean = () => false,
+    maxReportAgeMs: number | null = null,
+  ): BookHazard[] {
     const fused: HazardState[] = [];
     for (const hs of this.bands.values())
       for (const h of hs) {
         if (h.expiresMs <= nowMs) continue;
-        if (h.status === 'CANDIDATE' && nowMs - h.lastReportTDetectMs > LIVE_TUNING.fastHazardTtlMs)
-          continue;
+        const reportAgeMs = nowMs - h.lastReportTDetectMs;
+        if (h.status === 'CANDIDATE' && reportAgeMs > LIVE_TUNING.fastHazardTtlMs) continue;
+        if (maxReportAgeMs !== null && reportAgeMs > maxReportAgeMs) continue;
         fused.push(h);
       }
     const out: BookHazard[] = [];
@@ -404,7 +418,7 @@ export class LivePipeline {
       LIVE_TUNING.selfRadiusMaxM,
     );
     const hazards = this.book
-      .list(serverMs, isOwn)
+      .list(serverMs, isOwn, this.demo ? LIVE_TUNING.testHazardMaxAgeMs : null)
       .filter(
         (h) =>
           !pos ||

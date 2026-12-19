@@ -54,6 +54,26 @@ function useBattery(): Battery {
   return b;
 }
 
+interface NetworkInformationLike {
+  type?: string;
+  addEventListener?: (t: string, f: () => void) => void;
+  removeEventListener?: (t: string, f: () => void) => void;
+}
+
+/** Network Information API `type` ('wifi', 'cellular', ...) where the browser reports it (Chrome on Android). */
+function useConnectionType(): string | null {
+  const conn = (navigator as Navigator & { connection?: NetworkInformationLike }).connection;
+  const [type, setType] = useState<string | null>(conn?.type ?? null);
+  useEffect(() => {
+    if (!conn?.addEventListener) return;
+    const read = () => setType(conn.type ?? null);
+    read();
+    conn.addEventListener('change', read);
+    return () => conn.removeEventListener?.('change', read);
+  }, [conn]);
+  return type;
+}
+
 /** Live pre-flight rows from the app-wide stores (sensors, MQTT, clock, recorder, corridor). */
 export function usePreflightRows(voice: PreflightInputs['voice'], wake: WakeLockState): CheckRow[] {
   const sensors = useSensorStore();
@@ -63,6 +83,7 @@ export function usePreflightRows(voice: PreflightInputs['voice'], wake: WakeLock
   const transport = useLiveStore((s) => s.transport);
   const corridor = useLiveStore((s) => s.corridor);
   const battery = useBattery();
+  const connectionType = useConnectionType();
   const [ping, setPing] = useState<{ medianMs: number | null; lost: number } | null>(null);
 
   useEffect(() => {
@@ -106,6 +127,7 @@ export function usePreflightRows(voice: PreflightInputs['voice'], wake: WakeLock
       rttMs: ping?.medianMs ?? null,
       lost: ping?.lost ?? 0,
       lastError: rt.lastError,
+      connectionType,
     },
     clock: clock.estimate,
     clockError: clock.estimate ? null : clock.error,

@@ -342,20 +342,34 @@ export class HazardEventDetector {
     this.armFog.update(tMs, v, p.stopArmSpeedFogMps, holdMs);
     const recentMax = this.speedMax.max(tMs, windowMs);
     const m = this.match;
-    const stopped = this.stop.step(tMs, v, {
+    const vStop = this.standstillSpeed(tMs, v);
+    const stopped = this.stop.step(tMs, vStop, {
       armed: (this.fog ? this.armFog : this.armNormal).heldWithin(tMs, windowMs),
       excluded: this.corridor !== null && m !== null && inExclusion(this.corridor, m.cw, m.chainageM),
       matchConf: m ? m.matchConf : null,
     });
     if (stopped) {
       const peak = this.decelMax.max(tMs, p.peakDecelWindowS * 1000);
-      out.push(this.event('STOPPED', peak, recentMax, v, tMs, mode));
+      out.push(this.event('STOPPED', peak, recentMax, vStop, tMs, mode));
       // The next stop report needs the vehicle to drive (and be re-armed) again.
       this.speedMax.clear();
       this.armNormal.clear();
       this.armFog.clear();
     }
     return out;
+  }
+
+  /**
+   * Speed for the stop detector. A fresh GPS Doppler speed is the standstill authority: a phone in a
+   * pocket or a bag feeds the fused filter accelerometer noise that kept its speed near 0.7-0.9 m/s
+   * for 6 s while GPS read 0 (MEASURED, 19 Dec road test: the stop report came 5 s late). Doppler
+   * speed at standstill reads 0-0.3 m/s, so the lower of the two decides; without Doppler (speed
+   * null) or once the fix is older than gpsMaxAgeS the filter speed is used alone.
+   */
+  private standstillSpeed(tMs: number, v: number): number {
+    const fix = this.lastFix;
+    if (!fix || fix.speed === null || tMs - fix.tm > this.p.gpsMaxAgeS * 1000) return v;
+    return Math.min(v, fix.speed);
   }
 
   private event(

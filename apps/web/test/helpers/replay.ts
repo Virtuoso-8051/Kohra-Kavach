@@ -2,6 +2,8 @@
  * Replays a flight recording through the live pipeline exactly as the phone ran it: GPS fixes and
  * motion rows at their recorded times, the recorded incoming MQTT messages (rep / haz / fog)
  * delivered only if the pipeline is subscribed to that topic at that moment, and a 4 Hz tick.
+ * Pending promises (publish acknowledgements) settle between steps, as they would on the phone:
+ * without that, a pipeline's report queue would wait forever for its first publish to resolve.
  */
 import type { Corridor, RecordingLine } from '@kk/core/protocol';
 import { topicMatchesFilter } from '../../src/lib/realtime/topicMatch';
@@ -59,23 +61,26 @@ export interface ReplayOptions {
 }
 
 /** Replay one recording (field messages delivered as recorded). */
-export function replay(
+export async function replay(
   lines: RecordingLine[],
   corridor: Corridor,
   opts: ReplayOptions = {},
-): ReplayResult {
-  return replayMany([lines], corridor, opts)[0]!;
+): Promise<ReplayResult> {
+  return (await replayMany([lines], corridor, opts))[0]!;
 }
+
+/** Let every pending promise callback run (publish acknowledgements, queue flushes). */
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /**
  * Replay several phones' recordings together on one shared in-memory broker: what each pipeline
  * publishes reaches the others immediately (FAST path, no fusion), on the same time base.
  */
-export function replayMany(
+export async function replayMany(
   recordings: RecordingLine[][],
   corridor: Corridor,
   opts: ReplayOptions = {},
-): ReplayResult[] {
+): Promise<ReplayResult[]> {
   const deliverRecorded = opts.deliverRecorded ?? recordings.length === 1;
   let t = Math.min(...recordings.map((l) => (l[0] as { startedMs: number }).startedMs));
   type Sub = {
@@ -180,6 +185,7 @@ export function replayMany(
       items[k]!.run();
       k++;
     }
+    await settle();
     t = next;
     results.forEach((res, idx) => {
       if (next < starts[idx]! || next > ends[idx]!) return;
@@ -197,6 +203,7 @@ export function replayMany(
         distanceM: pos?.distanceM ?? null,
       });
     });
+    await settle();
   }
   return results;
 }

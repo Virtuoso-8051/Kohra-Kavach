@@ -21,6 +21,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link } from 'react-router';
 import { StatusChip } from '../../components/StatusChip';
 import { beep, primeBeep } from '../../lib/audio/beep';
+import { VOICE_CLIP } from '../../lib/audio/voiceLibrary';
 import { loadCorridorIndex, nearestCorridor } from '../../lib/corridors';
 import { useDevMode } from './devMode';
 import { locationApiFrom } from './nav/locationApi';
@@ -74,6 +75,11 @@ const TOAST_MS = 4500;
 const FIX_WAIT_MS = 20_000;
 /** Unmatched this long while GPS works: "Kavach protection not on this road". */
 const OFF_ROAD_AFTER_MS = 5_000;
+/**
+ * No live connection this long during a journey: "No connection — warnings paused" (and the voice
+ * says so). Short enough to matter, long enough that a normal ~1 s reconnect does not flicker.
+ */
+export const LINK_DOWN_AFTER_MS = 2_000;
 
 function useMediaQuery(query: string): boolean {
   const [match, setMatch] = useState(
@@ -414,6 +420,31 @@ export function DrivePage() {
     const id = window.setTimeout(() => setOffKavach(true), OFF_ROAD_AFTER_MS);
     return () => window.clearTimeout(id);
   }, [running, hasFix, matchedNow]);
+  // Live link: without it no warning can reach this phone (19 Dec road test: a tablet on a hotspot
+  // in the bike ahead lost the internet on every approach and still showed SAFE).
+  const loopbackOnline = useLiveStore((s) => s.loopbackOnline);
+  const linkUp = transport === 'loopback' ? loopbackOnline : rtStatus === 'connected';
+  const [linkDown, setLinkDown] = useState(false);
+  useEffect(() => {
+    if (!running || linkUp) {
+      setLinkDown(false);
+      return;
+    }
+    const id = window.setTimeout(() => setLinkDown(true), LINK_DOWN_AFTER_MS);
+    return () => window.clearTimeout(id);
+  }, [running, linkUp]);
+  const announcedDown = useRef(false);
+  const playVoice = voice.play;
+  useEffect(() => {
+    if (!running) {
+      announcedDown.current = false;
+      return;
+    }
+    if (linkDown && !announcedDown.current) playVoice([VOICE_CLIP.networkLost], 1);
+    else if (!linkDown && announcedDown.current) playVoice([VOICE_CLIP.networkRestored], 1);
+    announcedDown.current = linkDown;
+  }, [linkDown, running, playVoice]);
+
   const alarm = running && safety === 'TOO_CLOSE';
   const lastBeep = useRef(0);
   useEffect(() => {
@@ -693,6 +724,7 @@ export function DrivePage() {
             onWhy={() => setWhyOpen(true)}
             spoken={level !== 'NONE' ? announce : ''}
             compact={!running && (navRoute !== null || navDest !== null)}
+            offline={running && linkDown}
             idleExtra={
               running ? null : (
                 <div className="mt-2 flex flex-col gap-2">
@@ -763,6 +795,7 @@ export function DrivePage() {
                 follow={follow}
                 alert={level}
                 monitored={hasFix && matchedNow}
+                offline={linkDown}
               />
             ) : null
           }
