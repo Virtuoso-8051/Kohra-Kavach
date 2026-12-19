@@ -1,10 +1,10 @@
 /**
  * Server-side publishing to AWS IoT Core through the IoT Data Plane HTTPS API. Only the server
- * publishes RETAINED messages (haz, flow, fog); guests have no iot:RetainPublish (plan §10).
+ * publishes RETAINED messages (haz, flow, fog); guests have no iot:RetainPublish.
  *
- * IoT Core allows at most 1 retained publish per second per topic (research/07), so a throttled
+ * IoT Core allows at most 1 retained publish per second per topic (an IoT Core service quota), so a throttled
  * publish is retried after the 1 s window. MQTT 5 message expiry (seconds) makes stale state vanish
- * even if a later clean-up publish fails (plan §5.1).
+ * even if a later clean-up publish fails.
  */
 import { IoTDataPlaneClient, PublishCommand } from '@aws-sdk/client-iot-data-plane';
 import { requireEnv } from './env.js';

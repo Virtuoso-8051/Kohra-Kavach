@@ -30,8 +30,6 @@ const STRINGS = {
     en: 'Role: {role} · Corridor: {corridor}',
     hi: 'भूमिका: {role} · कॉरिडोर: {corridor}',
   },
-  'drive.role.LEAD': { en: 'Lead', hi: 'आगे वाला' },
-  'drive.role.FOLLOWER': { en: 'Follower', hi: 'पीछे वाला' },
   'drive.corridor.auto': { en: 'nearest to you', hi: 'आपके सबसे पास' },
   'drive.none.title': { en: 'No stopped traffic ahead', hi: 'आगे कोई रुका ट्रैफ़िक नहीं' },
   'drive.none.body': {

@@ -1,7 +1,7 @@
 /**
  * KkMaps: Amazon Location API key for the browser (Maps v2 styles and tiles: Standard light map and
  * Hybrid satellite imagery). Cognito guests can't call the new geo-maps APIs, so the web app uses
- * a referrer-restricted key (research/07 D7). The key value is never in code or outputs: the web
+ * a referrer-restricted key. The key value is never in code or outputs: the web
  * config builder fetches it with location:DescribeKey.
  */
 import { CfnOutput, Stack, type StackProps } from 'aws-cdk-lib';

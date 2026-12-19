@@ -145,9 +145,15 @@ export function DrivePage() {
   const rootRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  // A Start that is still finding the location when the page is left must not begin a session.
+  const startAbortRef = useRef<AbortController | null>(null);
   useEffect(() => {
     wireDriveStore();
-    return () => resetDriveStore();
+    return () => {
+      startAbortRef.current?.abort();
+      startAbortRef.current = null;
+      resetDriveStore();
+    };
   }, []);
 
   // Show the road on the map before anything starts (the nearest corridor is picked again once
@@ -261,8 +267,13 @@ export function DrivePage() {
     setLocProblem(null);
     setBusy('locating');
     startSensorsFromTap();
+    startAbortRef.current?.abort();
+    const ac = new AbortController();
+    startAbortRef.current = ac;
+    const { signal } = ac;
     void (async () => {
       const r = await waitForFirstFix(FIX_WAIT_MS);
+      if (signal.aborted) return;
       if (r.kind === 'problem') {
         setLocProblem(r.problem);
         setBusy(null);
@@ -270,6 +281,7 @@ export function DrivePage() {
       }
       setBusy('starting');
       const index = useLiveStore.getState().index ?? (await loadCorridorIndex().catch(() => null));
+      if (signal.aborted) return;
       const near = r.kind === 'fix' && index ? nearestCorridor(index, r.fix.lat, r.fix.lon) : null;
       useLiveStore.setState({ roadNearby: r.kind === 'fix' ? near !== null : null });
       const st = useConfigStore.getState().state;
@@ -278,7 +290,9 @@ export function DrivePage() {
         { source: 'live', corridor: choice, mode: 'NORMAL', cw: 'auto' },
         st.status === 'ready' ? st.config : cfg,
         { record: false },
+        signal,
       );
+      if (signal.aborted) return;
       setBusy(null);
       if (!ok) setToast(useLiveStore.getState().error ?? 'Could not start');
       else if (r.kind === 'timeout') setToast(ds(lang, 'gpsWeak'));
@@ -742,7 +756,16 @@ export function DrivePage() {
           speedMps={speedMps}
           safeSpeedMps={safeSpeedMps}
           chips={chipsLeft ? null : chips}
-          safety={running ? <SafetyChip lang={lang} follow={follow} alert={level} /> : null}
+          safety={
+            running ? (
+              <SafetyChip
+                lang={lang}
+                follow={follow}
+                alert={level}
+                monitored={hasFix && matchedNow}
+              />
+            ) : null
+          }
           alarm={alarm}
           action={
             running ? (

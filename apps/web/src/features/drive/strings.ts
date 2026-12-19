@@ -38,6 +38,8 @@ const S = {
     hi: 'अभी GPS नहीं मिला — फिर भी शुरू किया। फ़ोन विंडस्क्रीन के पास रखें।',
   },
   safeState: { en: 'SAFE', hi: 'सुरक्षित' },
+  safeSpeedOnly: { en: 'Safe speed only', hi: 'केवल सुरक्षित गति' },
+  noRoadShort: { en: 'No road match or GPS', hi: 'सड़क या GPS नहीं मिला' },
   safeDistance: { en: 'Safe distance', hi: 'सुरक्षित दूरी' },
   tooClose: { en: 'Too close', hi: 'बहुत पास' },
   keepBack: { en: 'Drop back', hi: 'दूरी बढ़ाएँ' },

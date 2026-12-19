@@ -1,5 +1,5 @@
 /**
- * KkWorkflows: the simulation workflows (plan §6.7, §6.8, §8 workflows 2 and 3, §9).
+ * KkWorkflows: the simulation workflows (Monte Carlo Distributed Map and Ghost Fleet scenario).
  *
  *   POST /v1/montecarlo -> StartMonteCarlo -> MonteCarlo (Standard):
  *       Prepare (items JSON -> s3://assets/montecarlo/{runId}/items.json)
@@ -57,7 +57,7 @@ export interface WorkflowsStackProps extends StackProps {
   demoKeySha256?: string;
 }
 
-/** Runs per Distributed Map child (plan §6.7: 168 children for 16,800 runs). */
+/** Runs per Distributed Map child (168 children for 16,800 runs). */
 export const RUNS_PER_BATCH = 100;
 /** Hard ceiling on parallel SimBatch children, whatever the quota. */
 export const MAX_MAP_CONCURRENCY = 8;
@@ -75,7 +75,7 @@ export const LAMBDA_RETRYABLE = [
   'Lambda.ClientExecutionTimeoutException',
 ];
 
-/** MaxConcurrency = min(8, quota - 2), at least 1 (plan §8.3, research/07 D3). */
+/** MaxConcurrency = min(8, quota - 2), at least 1: stays under the account's Lambda concurrency quota. */
 export function mapConcurrency(quota: number): number {
   return Math.max(1, Math.min(MAX_MAP_CONCURRENCY, quota - 2));
 }
