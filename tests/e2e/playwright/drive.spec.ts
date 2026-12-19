@@ -44,22 +44,59 @@ test.describe('drive mode (map-first, idle)', () => {
     }
   });
 
-  test('idle banner explains the one-tap journey, with a small test-mode link', async ({
+  test('idle: Where to?, a visible road choice and the privacy note; Test mode hidden', async ({
     page,
   }) => {
     await page.goto('/drive?transport=loopback');
     const card = page.getByTestId('hazard-card');
     await expect(card).toHaveAttribute('data-state', 'idle');
-    await expect(card).toContainText('One tap: Kohra Kavach finds your road');
+    await expect(card).toContainText('warns you about stopped traffic ahead');
     await expect(card).not.toContainText('Role');
-    await expect(page.getByTestId('drive-test-mode')).toBeVisible();
     await expect(card).not.toContainText('Scripted demo');
+    await expect(page.getByTestId('where-to-input')).toBeVisible();
+    await expect(page.getByTestId('privacy-note')).toContainText(
+      'Your position is shared anonymously only while a journey runs',
+    );
+    // Drivers never see Test mode or the recordings.
+    await expect(page.getByTestId('drive-test-mode')).toHaveCount(0);
+    await expect(page.getByTestId('recordings-open')).toHaveCount(0);
+
+    // Road chip: Automatic by default, opens the list of mapped roads.
+    const chip = page.getByTestId('road-chip');
+    await expect(chip).toHaveAttribute('data-choice', 'auto');
+    await expect(chip).toContainText('Automatic');
+    await chip.click();
+    const sheet = page.getByTestId('road-sheet');
+    for (const id of ['auto', 'nh22-east', 'patna-gaya', 'pupun-road', 'yamuna-exp'])
+      await expect(page.getByTestId(`road-option-${id}`)).toBeVisible();
+    await page.getByTestId('road-option-nh22-east').click();
+    await expect(sheet).toHaveCount(0);
+    await expect(chip).toHaveAttribute('data-choice', 'nh22-east');
+    await expect(chip).toContainText('NH-22');
+    await chip.click();
+    await page.getByTestId('road-option-auto').click();
+    await expect(chip).toHaveAttribute('data-choice', 'auto');
+  });
+
+  test('Test mode unlocks with 5 taps on the version label and stays on', async ({ page }) => {
+    await page.goto('/drive?transport=loopback');
+    await expect(page.getByTestId('drive-test-mode')).toHaveCount(0);
+    for (let i = 0; i < 5; i++) await page.getByTestId('version-label').click();
+    await expect(page.getByTestId('toast')).toContainText('Test mode unlocked');
+    await expect(page.getByTestId('drive-test-mode')).toBeVisible();
+    await expect(page.getByTestId('recordings-open')).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId('drive-test-mode')).toBeVisible();
+    // Hide it again from the sheet.
+    await page.getByTestId('drive-test-mode').click();
+    await page.getByTestId('test-mode-hide').click();
+    await expect(page.getByTestId('drive-test-mode')).toHaveCount(0);
   });
 
   test('Test mode opens the developer sheet with road and mode, and no role choice', async ({
     page,
   }) => {
-    await page.goto('/drive?transport=loopback');
+    await page.goto('/drive?transport=loopback&dev=1');
     await page.getByTestId('drive-test-mode').click();
     const sheet = page.getByTestId('live-sheet');
     await expect(sheet).toBeVisible();

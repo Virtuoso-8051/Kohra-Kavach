@@ -1,5 +1,6 @@
 import { mpsToKmh } from '@kk/core/alert';
 import { HelpCircle, Volume2 } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { distanceParts, formatKm } from '../../lib/format';
 import { t, type Lang, type MsgId } from '../../lib/i18n';
 import type { DriveStatus } from './driveStore';
@@ -28,7 +29,7 @@ export function HazardCard({
   lang,
   onWhy,
   spoken,
-  onTestMode,
+  idleExtra,
 }: {
   status: DriveStatus;
   alert: AlertView | null;
@@ -36,8 +37,8 @@ export function HazardCard({
   onWhy: () => void;
   /** Text of the current spoken alert (shown as a caption). */
   spoken: string;
-  /** Idle: opens the developer's test-mode sheet (road, thresholds, pre-flight). */
-  onTestMode: () => void;
+  /** Idle: road choice, Test mode (admin), privacy note and version below the explanation. */
+  idleExtra?: ReactNode;
 }) {
   if (status !== 'running' || !alert) {
     return (
@@ -53,16 +54,7 @@ export function HazardCard({
         <p className="mt-1 text-[clamp(15px,2.3svh,18px)] leading-snug text-d-muted">
           {ds(lang, 'idleBody')}
         </p>
-        {status !== 'running' && (
-          <button
-            type="button"
-            onClick={onTestMode}
-            data-testid="drive-test-mode"
-            className="mt-1 inline-flex min-h-11 items-center text-[14px] font-semibold text-d-muted underline underline-offset-4"
-          >
-            {ds(lang, 'testMode')}
-          </button>
-        )}
+        {idleExtra}
       </div>
     );
   }

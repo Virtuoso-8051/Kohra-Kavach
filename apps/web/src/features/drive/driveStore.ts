@@ -7,7 +7,7 @@ import { create } from 'zustand';
 import type { RuntimeConfig } from '@kk/core/protocol';
 import { bus } from '../../lib/events/bus';
 import type { SessionMeta } from '../../lib/recorder';
-import { shutdownLive, startLive, stopLive } from '../../live/session';
+import { shutdownLive, startLive, stopLive, type StartOptions } from '../../live/session';
 import type { LiveSettings } from '../../live/settings';
 import type { DriveFrame } from './types';
 
@@ -31,18 +31,22 @@ export function wireDriveStore(): void {
   });
 }
 
-/** Start a live session (sensors, detection, IoT, recorder). Resolves false if it could not start. */
+/**
+ * Start a live session (sensors, detection, IoT; the recorder only in Test mode). Resolves false if
+ * it could not start.
+ */
 export async function startLiveDrive(
   settings: LiveSettings,
   config: RuntimeConfig | null,
+  opts: StartOptions = {},
 ): Promise<boolean> {
   wireDriveStore();
-  const ok = await startLive(settings, config);
+  const ok = await startLive(settings, config, opts);
   if (ok) useDriveStore.setState({ status: 'running', frame: null });
   return ok;
 }
 
-/** End the journey; resolves with the saved recording (its chunks upload in the background). */
+/** End the journey; Test mode resolves with the saved recording (its chunks upload in the background). */
 export async function stopLiveDrive(): Promise<SessionMeta | null> {
   useDriveStore.setState({ status: 'idle', frame: null });
   return stopLive();

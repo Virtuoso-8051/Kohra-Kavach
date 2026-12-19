@@ -23,6 +23,7 @@ import {
   type SessionMeta,
 } from '../lib/recorder';
 import { ClockSync, timeFetcher } from './clockSync';
+import { CorridorSwitcher } from './corridorAuto';
 import { LivePipeline, type LiveMode, type LiveStats } from './pipeline';
 import { MotionBatcher } from './samples';
 import { sensorHub, useSensorStore } from './sensorHub';
@@ -51,6 +52,12 @@ export interface LiveUiState {
   mode: LiveMode | null;
   /** One-tap start: false = no Kohra Kavach road within 25 km of the first fix (safe speed only). */
   roadNearby: boolean | null;
+  /** Running with the automatic road choice (the corridor follows the vehicle). */
+  autoRoad: boolean;
+  /** Times the automatic road choice switched corridor in this session. */
+  roadSwitches: number;
+  /** This session keeps a flight recording (Test mode only; normal journeys record nothing). */
+  recording: boolean;
   stats: LiveStats | null;
   /** Last detection on this phone (toast). */
   detect: { kind: string; published: boolean; atMs: number } | null;
@@ -69,6 +76,9 @@ export const useLiveStore = create<LiveUiState>(() => ({
   recordingId: null,
   mode: null,
   roadNearby: null,
+  autoRoad: false,
+  roadSwitches: 0,
+  recording: false,
   stats: null,
   detect: null,
   syncs: 0,
@@ -83,6 +93,8 @@ let batcher: MotionBatcher | null = null;
 let offs: Array<() => void> = [];
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 let loopback: LoopbackBroker | null = null;
+/** Everything that depends on the corridor; rebuilt when the automatic road choice switches. */
+let attachCorridor: ((corridor: Corridor) => void) | null = null;
 
 /** ?transport=loopback: one phone, no network (e2e tests, offline demos). */
 export function wantsLoopback(): boolean {
@@ -123,11 +135,22 @@ function uuid(): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
+export interface PreflightOptions {
+  /**
+   * Open (and probe) the flight recorder and its uploader. Default true for the admin pages
+   * (Diagnostics); Drive passes false unless Test mode is on.
+   */
+  recorder?: boolean;
+}
+
 /**
  * Open the pre-flight sheet: start sensors (call from the tap), connect, sync the clock, probe the
- * recorder and load the corridor index. Idempotent.
+ * recorder (Test mode) and load the corridor index. Idempotent.
  */
-export async function openPreflight(config: RuntimeConfig | null): Promise<void> {
+export async function openPreflight(
+  config: RuntimeConfig | null,
+  opts: PreflightOptions = {},
+): Promise<void> {
   const lb = wantsLoopback();
   useLiveStore.setState((s) => ({
     phase: s.phase === 'off' ? 'preflight' : s.phase,
@@ -137,8 +160,11 @@ export async function openPreflight(config: RuntimeConfig | null): Promise<void>
   const sensors = sensorHub.start();
   if (config && !lb) realtime.connect(config);
   ensureClock(config);
-  setRecorderApiBase(config?.apiBaseUrl ?? null);
-  void initRecorder().then(() => probeRecorder());
+  if (opts.recorder !== false) {
+    // The recorder (and its uploader) exist only for the admin's Test mode.
+    setRecorderApiBase(config?.apiBaseUrl ?? null);
+    void initRecorder().then(() => probeRecorder());
+  }
   try {
     const index = await loadCorridorIndex();
     useLiveStore.setState({ index, indexError: null });
@@ -168,14 +194,25 @@ export async function selectCorridor(
   }
 }
 
+export interface StartOptions {
+  /**
+   * Keep a flight recording (IndexedDB, uploaded to the admin's bucket). Test mode only: a normal
+   * journey stores and uploads nothing; only the anonymous live messages needed for warnings leave
+   * the phone, under a random trip id.
+   */
+  record?: boolean;
+}
+
 export async function startLive(
   settings: LiveSettings,
   config: RuntimeConfig | null,
+  opts: StartOptions = {},
 ): Promise<boolean> {
   if (useLiveStore.getState().phase === 'running' || useLiveStore.getState().phase === 'starting')
     return true;
+  const record = opts.record === true;
   useLiveStore.setState({ phase: 'starting', error: null });
-  await openPreflight(config);
+  await openPreflight(config, { recorder: record });
   const corridor = await selectCorridor(settings);
   if (!corridor) {
     useLiveStore.setState({
@@ -196,7 +233,7 @@ export async function startLive(
         broker.publish(topic, payload, retain, bus),
     };
   }
-  const sid = randomId('s-');
+  let sid = randomId('s-');
   const recordingId = makeRecordingId(SESSION_ROLE, Date.now());
   const demo = settings.mode !== 'NORMAL';
   const cwOverride =
@@ -211,52 +248,76 @@ export async function startLive(
     },
   };
 
-  try {
-    await startRecording({
-      recordingId,
-      sid,
-      role: SESSION_ROLE,
-      label,
-      corridor: corridor.id,
-      mode: settings.mode,
-      demo,
-      header: {
-        type: 'header',
-        v: 1,
+  if (record) {
+    try {
+      await startRecording({
         recordingId,
         sid,
         role: SESSION_ROLE,
         label,
-        appVersion: (config?.buildId ?? `web-${import.meta.env.MODE}`).slice(0, 64),
-        userAgent: navigator.userAgent.slice(0, 512),
-        startedMs: Date.now(),
         corridor: corridor.id,
+        mode: settings.mode,
         demo,
-      },
-    });
-  } catch (err) {
-    // The drive must never depend on storage: continue without a recording, but say so.
-    useLiveStore.setState({
-      error: `Recorder failed: ${err instanceof Error ? err.message : String(err)}`,
-    });
+        header: {
+          type: 'header',
+          v: 1,
+          recordingId,
+          sid,
+          role: SESSION_ROLE,
+          label,
+          appVersion: (config?.buildId ?? `web-${import.meta.env.MODE}`).slice(0, 64),
+          userAgent: navigator.userAgent.slice(0, 512),
+          startedMs: Date.now(),
+          corridor: corridor.id,
+          demo,
+        },
+      });
+    } catch (err) {
+      // The drive must never depend on storage: continue without a recording, but say so.
+      useLiveStore.setState({
+        error: `Recorder failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
   }
 
-  const p = new LivePipeline({
-    corridor,
-    mode: settings.mode,
-    role: SESSION_ROLE,
-    sid,
-    transport,
-    clock: clockForPipeline,
-    bus,
-    newId: uuid,
-    cwOverride,
-    onDetect: (ev, published) =>
-      useLiveStore.setState({ detect: { kind: ev.kind, published, atMs: Date.now() } }),
-  });
-  pipeline = p;
-  const tw = new TrafficWatcher({ corridor, sid, transport });
-  traffic = tw;
+  const attach = (c: Corridor, override: string | null) => {
+    pipeline?.dispose();
+    traffic?.dispose();
+    pipeline = new LivePipeline({
+      corridor: c,
+      mode: settings.mode,
+      role: SESSION_ROLE,
+      sid,
+      transport,
+      clock: clockForPipeline,
+      bus,
+      newId: uuid,
+      cwOverride: override,
+      onDetect: (ev, published) =>
+        useLiveStore.setState({ detect: { kind: ev.kind, published, atMs: Date.now() } }),
+    });
+    traffic = new TrafficWatcher({ corridor: c, sid, transport });
+  };
+  attach(corridor, cwOverride);
+  attachCorridor = (c) => {
+    // A new road also gets a new random trip id: positions on two roads are never linked.
+    sid = randomId('s-');
+    attach(c, null);
+    useTrafficStore.setState({ vehicles: [], bands: [] });
+    useLiveStore.setState((s) => ({
+      corridor: c,
+      sid,
+      roadSwitches: s.roadSwitches + 1,
+      stats: pipeline?.stats() ?? null,
+    }));
+    bus.emit({
+      type: 'session',
+      tMs: Date.now(),
+      state: 'start',
+      demo,
+      detail: `auto road switch corridor=${c.id}`,
+    });
+  };
   batcher = new MotionBatcher();
   bus.emit({
     type: 'session',
@@ -274,19 +335,39 @@ export async function startLive(
       rttMs: Math.round(est.rttMs),
     });
 
+  // Automatic road: every mapped corridor is a candidate; the session follows the vehicle.
+  const autoRoad = settings.corridor === 'auto';
+  const switcher = new CorridorSwitcher();
+  let candidates: Corridor[] = [corridor];
+  let lastCheckMs = 0;
+  if (autoRoad) {
+    const index = useLiveStore.getState().index;
+    if (index)
+      void Promise.all(index.map((e) => fetchCorridor(e.id).catch(() => null))).then((all) => {
+        candidates = all.filter((c): c is Corridor => c !== null);
+      });
+  }
+
   offs = [
     sensorHub.onGps((fix) => {
       bus.emit(fix);
-      p.onGps(fix);
+      pipeline?.onGps(fix);
+      if (!autoRoad || fix.tMs - lastCheckMs < 2000) return;
+      lastCheckMs = fix.tMs;
+      const next = switcher.update(candidates, useLiveStore.getState().corridor?.id ?? null, fix);
+      if (next) attachCorridor?.(next);
     }),
     sensorHub.onMotion((tMs, v) => {
       const batch = batcher?.add(tMs, v);
       if (batch) bus.emit(batch);
-      p.onMotion(tMs, v);
+      pipeline?.onMotion(tMs, v);
     }),
   ];
   let n = 0;
   tickTimer = setInterval(() => {
+    const p = pipeline;
+    const tw = traffic;
+    if (!p || !tw) return;
     try {
       const frame = p.tick();
       bus.emit({ type: 'frame', tMs: Date.now(), frame });
@@ -302,17 +383,24 @@ export async function startLive(
     phase: 'running',
     transport: transport.kind,
     sid,
-    recordingId,
+    recordingId: record ? recordingId : null,
     mode: settings.mode,
-    stats: p.stats(),
+    autoRoad,
+    roadSwitches: 0,
+    recording: record,
+    stats: pipeline?.stats() ?? null,
     detect: null,
     syncs: 0,
   });
   return true;
 }
 
-/** End the session: flush the recorder (its sealed chunks then upload in the background). */
+/**
+ * End the session. Test mode: flush the recorder (its sealed chunks then upload in the background).
+ * A normal journey has no recording and resolves null.
+ */
 export async function stopLive(): Promise<SessionMeta | null> {
+  attachCorridor = null;
   if (tickTimer) clearInterval(tickTimer);
   tickTimer = null;
   for (const off of offs) off();
@@ -329,7 +417,9 @@ export async function stopLive(): Promise<SessionMeta | null> {
   traffic?.dispose();
   traffic = null;
   useTrafficStore.setState({ vehicles: [], bands: [] });
-  useLiveStore.setState({ phase: 'preflight', mode: null });
+  const wasRecording = useLiveStore.getState().recording;
+  useLiveStore.setState({ phase: 'preflight', mode: null, recording: false, autoRoad: false });
+  if (!wasRecording) return null;
   return stopRecording().catch((err: unknown) => {
     console.error('[live] stop recording failed', err);
     return null;

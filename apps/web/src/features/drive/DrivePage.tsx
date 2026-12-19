@@ -5,10 +5,13 @@
  */
 import {
   Clapperboard,
+  FlaskConical,
   HardDrive,
   Loader2,
   Moon,
   Play,
+  ShieldOff,
+  ShieldCheck,
   Square,
   Sun,
   SunMoon,
@@ -19,6 +22,12 @@ import { Link } from 'react-router';
 import { StatusChip } from '../../components/StatusChip';
 import { beep, primeBeep } from '../../lib/audio/beep';
 import { loadCorridorIndex, nearestCorridor } from '../../lib/corridors';
+import { useDevMode } from './devMode';
+import { locationApiFrom } from './nav/locationApi';
+import { setNavApi, useNavStore } from './nav/navStore';
+import { NextTurn } from './nav/NextTurn';
+import { WhereTo } from './nav/WhereTo';
+import { RoadChip } from './RoadChip';
 import { useConfigStore } from '../../lib/config';
 import { useDocumentTitle, useOnline, useRuntimeConfig, useWakeLock } from '../../lib/hooks';
 import { t, useLangStore, type MsgId } from '../../lib/i18n';
@@ -63,6 +72,8 @@ type Obstruction = { top: number; bottom: number; left: number };
 const TOAST_MS = 4500;
 /** One-tap start waits this long for the first GPS fix (to pick the road) before starting anyway. */
 const FIX_WAIT_MS = 20_000;
+/** Unmatched this long while GPS works: "Kavach protection not on this road". */
+const OFF_ROAD_AFTER_MS = 5_000;
 
 function useMediaQuery(query: string): boolean {
   const [match, setMatch] = useState(
@@ -112,6 +123,14 @@ export function DrivePage() {
   const [busy, setBusy] = useState<null | 'locating' | 'starting'>(null);
   const [locProblem, setLocProblem] = useState<LocationProblem | null>(null);
   const recActive = useRecorderStore((s) => s.activeId !== null);
+  const dev = useDevMode((s) => s.enabled);
+  const devTap = useDevMode((s) => s.tap);
+  const disableDev = useDevMode((s) => s.disable);
+  const autoRoad = useLiveStore((s) => s.autoRoad);
+  const navRoute = useNavStore((s) => s.route);
+  const navDest = useNavStore((s) => s.destination);
+  const navApi = useMemo(() => locationApiFrom(cfg), [cfg]);
+  useEffect(() => setNavApi(navApi), [navApi]);
   const paletteAt = useMemo(() => {
     if (frame?.location) return frame.location;
     if (gps.last) return { lat: gps.last.lat, lon: gps.last.lon };
@@ -202,25 +221,40 @@ export function DrivePage() {
     };
   }, []);
 
-  /** Sensors, permissions, IoT and the clock start from a tap (the location prompt needs it). */
-  const startSensorsFromTap = useCallback(() => {
-    voice.unlock();
-    primeBeep();
-    // A denied or switched-off location never recovers inside the old watch: ask again.
+  /**
+   * Sensors, permissions, IoT and the clock start from a tap (the location prompt needs it). The
+   * flight recorder opens only for Test mode (`record`).
+   */
+  const startSensorsFromTap = useCallback(
+    (record = false) => {
+      voice.unlock();
+      primeBeep();
+      // A denied or switched-off location never recovers inside the old watch: ask again.
+      const g = useSensorStore.getState();
+      if (g.running && !g.gps.last) sensorHub.restartGps();
+      void openPreflight(cfg, { recorder: record });
+      // Config not loaded yet: sensors started above (inside the tap); connect once it arrives.
+      if (!cfg)
+        void useConfigStore
+          .getState()
+          .load()
+          .then((r) =>
+            r.status === 'ready' ? openPreflight(r.config, { recorder: record }) : undefined,
+          );
+    },
+    [voice, cfg],
+  );
+  /** "Where to?" focused: only the GPS is needed (inside the tap, for the permission prompt). */
+  const onSearchActivate = useCallback(() => {
     const g = useSensorStore.getState();
     if (g.running && !g.gps.last) sensorHub.restartGps();
-    void openPreflight(cfg);
-    // Config not loaded yet: sensors started above (inside the tap); connect once it arrives.
-    if (!cfg)
-      void useConfigStore
-        .getState()
-        .load()
-        .then((r) => (r.status === 'ready' ? openPreflight(r.config) : undefined));
-  }, [voice, cfg]);
+    void sensorHub.start();
+  }, []);
 
   /**
-   * One-tap Start journey: road = nearest corridor to the first fix, Normal thresholds, pre-flight
-   * silent. Only a missing location permission stops it (with the steps to fix it).
+   * One-tap Start journey: road = the Road chip (Automatic: the corridor I am on, followed during
+   * the journey), Normal thresholds, pre-flight silent, nothing recorded. Only a missing location
+   * permission stops it (with the steps to fix it).
    */
   const onStart = useCallback(() => {
     if (busy) return;
@@ -239,14 +273,16 @@ export function DrivePage() {
       const near = r.kind === 'fix' && index ? nearestCorridor(index, r.fix.lat, r.fix.lon) : null;
       useLiveStore.setState({ roadNearby: r.kind === 'fix' ? near !== null : null });
       const st = useConfigStore.getState().state;
+      const choice = useLiveSettings.getState().corridor;
       const ok = await startLiveDrive(
-        { source: 'live', corridor: near?.entry.id ?? 'auto', mode: 'NORMAL', cw: 'auto' },
+        { source: 'live', corridor: choice, mode: 'NORMAL', cw: 'auto' },
         st.status === 'ready' ? st.config : cfg,
+        { record: false },
       );
       setBusy(null);
       if (!ok) setToast(useLiveStore.getState().error ?? 'Could not start');
       else if (r.kind === 'timeout') setToast(ds(lang, 'gpsWeak'));
-      else if (!near) setToast(ds(lang, 'noRoad'));
+      else if (!near && choice === 'auto') setToast(ds(lang, 'noRoad'));
     })();
   }, [busy, startSensorsFromTap, cfg, lang]);
 
@@ -260,10 +296,10 @@ export function DrivePage() {
     return onLocationGranted(() => onStartRef.current());
   }, [locProblem]);
 
-  /** Developer test mode: the full sheet (road, thresholds, pre-flight list). */
+  /** Admin Test mode: the full sheet (road, thresholds, pre-flight list); records and uploads. */
   const onTestMode = useCallback(() => {
     setSheet('live');
-    startSensorsFromTap();
+    startSensorsFromTap(true);
   }, [startSensorsFromTap]);
   const onLiveStart = useCallback(() => {
     voice.unlock();
@@ -271,15 +307,24 @@ export function DrivePage() {
     const { corridor: c, mode: m, cw } = useLiveSettings.getState();
     const st = useConfigStore.getState().state;
     useLiveStore.setState({ roadNearby: null });
-    void startLiveDrive(
-      { source: 'live', corridor: c, mode: m, cw },
-      st.status === 'ready' ? st.config : cfg,
-    ).then((ok) => {
+    void (async () => {
+      // Restart from the sheet during a journey: end the current one first.
+      if (useDriveStore.getState().status === 'running') await stopLiveDrive();
+      const ok = await startLiveDrive(
+        { source: 'live', corridor: c, mode: m, cw },
+        st.status === 'ready' ? st.config : cfg,
+        { record: true },
+      );
       if (ok) setSheet(null);
-    });
+    })();
   }, [voice, cfg]);
   const onStop = useCallback(() => {
+    const recorded = useLiveStore.getState().recording;
     void stopLiveDrive().then((meta) => {
+      if (!recorded) {
+        setToast(ds(lang, 'endedPrivate'));
+        return;
+      }
       if (!meta) {
         setToast(ds(lang, 'notSaved'));
         return;
@@ -342,6 +387,19 @@ export function DrivePage() {
     [running, livePos, frame, vehicles, gps.accuracyM, liveMode],
   );
   const safety = safetyLevel(follow, level);
+
+  // Off the mapped roads (GPS works, no match): alerts pause, navigation continues.
+  const hasFix = gps.last !== null;
+  const matchedNow = livePos !== null;
+  const [offKavach, setOffKavach] = useState(false);
+  useEffect(() => {
+    if (!running || !hasFix || matchedNow) {
+      setOffKavach(false);
+      return;
+    }
+    const id = window.setTimeout(() => setOffKavach(true), OFF_ROAD_AFTER_MS);
+    return () => window.clearTimeout(id);
+  }, [running, hasFix, matchedNow]);
   const alarm = running && safety === 'TOO_CLOSE';
   const lastBeep = useRef(0);
   useEffect(() => {
@@ -490,6 +548,8 @@ export function DrivePage() {
               lang={lang}
               obstruct={obstruct}
               night={palette === 'night'}
+              navRoute={navRoute}
+              destination={navDest}
             />
           </Suspense>
         ) : (
@@ -553,15 +613,29 @@ export function DrivePage() {
           >
             <PaletteIcon className="size-6" aria-hidden />
           </button>
-          <button
-            type="button"
-            onClick={() => setSheet('recordings')}
-            data-testid="recordings-open"
-            aria-label={t(lang, 'drive.recordings')}
-            className="kk-glass-btn"
-          >
-            <HardDrive className="size-6" aria-hidden />
-          </button>
+          {dev && running && (
+            <button
+              type="button"
+              onClick={onTestMode}
+              data-testid="test-mode-top"
+              aria-label={ds(lang, 'testMode')}
+              className="kk-glass-btn gap-1 px-2 text-[13px] font-bold"
+            >
+              <FlaskConical className="size-5" aria-hidden />
+              <span className="max-[360px]:sr-only">{ds(lang, 'testMode')}</span>
+            </button>
+          )}
+          {dev && (
+            <button
+              type="button"
+              onClick={() => setSheet('recordings')}
+              data-testid="recordings-open"
+              aria-label={t(lang, 'drive.recordings')}
+              className="kk-glass-btn"
+            >
+              <HardDrive className="size-6" aria-hidden />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
@@ -574,13 +648,69 @@ export function DrivePage() {
           </button>
         </header>
         <section aria-label={t(lang, 'drive.title')} className="flex min-h-0 flex-col gap-2">
+          {!running && <WhereTo lang={lang} api={navApi} onActivate={onSearchActivate} />}
+          {running && <NextTurn lang={lang} />}
+          {running && offKavach && (
+            <p
+              role="status"
+              data-testid="off-kavach"
+              className="kk-glass kk-off-kavach flex items-center gap-2 rounded-[14px] px-3 py-2 text-[15px] font-semibold"
+            >
+              <ShieldOff className="size-5 shrink-0 text-d-warning" aria-hidden />
+              {ds(lang, navRoute ? 'offKavachNav' : 'offKavach')}
+            </p>
+          )}
+          {running && !offKavach && autoRoad && corridor && livePos && (
+            <p
+              data-testid="kavach-on"
+              data-corridor={corridor.id}
+              className="kk-glass inline-flex items-center gap-2 self-start rounded-full px-3 py-1 text-[13px] font-semibold"
+            >
+              <ShieldCheck className="size-4 shrink-0 text-d-safe" aria-hidden />
+              {ds(lang, 'kavachOn', {
+                name: lang === 'hi' && corridor.nameHi ? corridor.nameHi : corridor.name,
+              })}
+            </p>
+          )}
           <HazardCard
             status={status}
             alert={running ? (frame?.alert ?? null) : null}
             lang={lang}
             onWhy={() => setWhyOpen(true)}
             spoken={level !== 'NONE' ? announce : ''}
-            onTestMode={onTestMode}
+            idleExtra={
+              running ? null : (
+                <div className="mt-2 flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <RoadChip lang={lang} disabled={busy !== null} />
+                    {dev && (
+                      <button
+                        type="button"
+                        onClick={onTestMode}
+                        data-testid="drive-test-mode"
+                        className="inline-flex min-h-11 items-center gap-2 rounded-full border-2 border-d-warning bg-d-surface px-3 text-[15px] font-bold"
+                      >
+                        <FlaskConical className="size-4" aria-hidden />
+                        {ds(lang, 'testMode')}
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[13px] leading-snug text-d-muted" data-testid="privacy-note">
+                    {ds(lang, 'privacy')}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (devTap()) setToast(ds(lang, 'testUnlocked'));
+                    }}
+                    data-testid="version-label"
+                    className="self-start text-[11px] text-d-muted"
+                  >
+                    {ds(lang, 'version', { v: (cfg?.buildId ?? 'dev').slice(0, 16) })}
+                  </button>
+                </div>
+              )
+            }
           />
           {running && <LiveStrip lang={lang} />}
           {chipsLeft && (
@@ -663,6 +793,11 @@ export function DrivePage() {
           wake={wake}
           onStart={onLiveStart}
           onClose={closeSheet}
+          running={running}
+          onHide={() => {
+            disableDev();
+            closeSheet();
+          }}
         />
       )}
       {locProblem && (

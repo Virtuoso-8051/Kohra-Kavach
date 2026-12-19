@@ -65,9 +65,10 @@ const MODE_HINT: Record<LiveSettings['mode'], string> = {
 };
 
 /**
- * Developer test mode: road, thresholds (Field / Walking / Normal) and the full pre-flight list.
- * Drivers use the one-tap Start journey instead. There is no role choice: every phone reports its
- * own stops and is warned about stops ahead.
+ * Admin Test mode: road, thresholds (Field / Walking / Normal) and the full pre-flight list. Test
+ * journeys are recorded and uploaded; drivers use the one-tap Start journey, which records nothing.
+ * During a session the same sheet restarts the journey with new settings. There is no role choice:
+ * every phone reports its own stops and is warned about stops ahead.
  */
 export function LiveSheet({
   lang,
@@ -75,12 +76,18 @@ export function LiveSheet({
   wake,
   onStart,
   onClose,
+  onHide,
+  running = false,
 }: {
   lang: Lang;
   voice: VoiceStatus;
   wake: WakeLockState;
   onStart: () => void;
   onClose: () => void;
+  /** Hide Test mode on this phone again. */
+  onHide?: () => void;
+  /** A journey is running: the button restarts it with these settings. */
+  running?: boolean;
 }) {
   const settings = useLiveSettings();
   const index = useLiveStore((s) => s.index);
@@ -129,8 +136,13 @@ export function LiveSheet({
             )}
           >
             <Play className="size-6 fill-current" aria-hidden />
-            {green ? t(lang, 'drive.startLive') : `${t(lang, 'drive.startLive')} anyway`}
+            {running
+              ? ds(lang, 'restartTest')
+              : green
+                ? t(lang, 'drive.startLive')
+                : `${t(lang, 'drive.startLive')} anyway`}
           </button>
+          <p className="text-[13px] text-d-muted">{ds(lang, 'testRecords')}</p>
         </div>
       }
     >
@@ -164,6 +176,16 @@ export function LiveSheet({
         Pre-flight check
       </h3>
       <PreflightList rows={rows} />
+      {onHide && (
+        <button
+          type="button"
+          onClick={onHide}
+          data-testid="test-mode-hide"
+          className="mt-3 inline-flex min-h-11 items-center text-[14px] font-semibold text-d-muted underline underline-offset-4"
+        >
+          {ds(lang, 'testOff')}
+        </button>
+      )}
     </Sheet>
   );
 }

@@ -421,3 +421,14 @@
     animation: none;
   }
 }
+
+/* Navigation destination pin */
+.kk-dest {
+  filter: drop-shadow(0 4px 6px rgb(0 0 0 / 0.35));
+  pointer-events: none;
+}
+
+/* Off the Kohra Kavach roads: navigation continues, alerts pause */
+.kk-off-kavach {
+  border: 1px solid var(--d-warning);
+}

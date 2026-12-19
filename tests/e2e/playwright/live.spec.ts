@@ -71,7 +71,8 @@ test('live mode on patna-gaya: pre-flight, telemetry, sync, recording export and
 }) => {
   test.setTimeout(90_000);
   const seen = await mockBackend(page);
-  await page.goto('/drive?transport=loopback');
+  // Test mode (admin): the only journeys that are recorded and uploaded.
+  await page.goto('/drive?transport=loopback&dev=1');
   await page.getByTestId('drive-test-mode').click();
 
   const sheet = page.getByTestId('live-sheet');
@@ -233,7 +234,7 @@ test('live map: my vehicle, other Kohra Kavach vehicles from telemetry and the a
   test.setTimeout(90_000);
   await mockBackend(page);
   // basemap: the real (config) map style when reachable; the map falls back to a blank style.
-  await page.goto('/drive?transport=loopback&basemap=1');
+  await page.goto('/drive?transport=loopback&basemap=1&dev=1');
   await page.getByTestId('drive-test-mode').click();
   await expect(page.getByTestId('live-sheet').locator('[data-check="gps"]')).toHaveAttribute(
     'data-state',
@@ -340,7 +341,7 @@ test('one-tap Start journey: nearest road, Normal mode, SAFE chip and the 2-seco
   context,
 }) => {
   test.setTimeout(90_000);
-  await mockBackend(page);
+  const seen = await mockBackend(page);
   await page.goto('/drive?transport=loopback');
   await page.getByTestId('drive-start').click();
   // No sheet: road, mode and pre-flight are automatic.
@@ -402,7 +403,11 @@ test('one-tap Start journey: nearest road, Normal mode, SAFE chip and the 2-seco
   expect(Number(await chip.getAttribute('data-keep-m'))).toBeGreaterThan(0);
   await shot(page, 'v3-drive-phone-following');
 
+  // A normal journey records nothing (no recording, no upload).
+  await expect(page.getByTestId('chip-rec')).toHaveCount(0);
   await page.getByTestId('drive-stop').click();
-  await expect(page.getByTestId('toast')).toContainText('Saved');
+  await expect(page.getByTestId('toast')).toContainText('Nothing was recorded');
   await expect(page.getByTestId('drive-start')).toContainText('Start journey');
+  expect(seen.presigns).toHaveLength(0);
+  expect(seen.uploads).toBe(0);
 });
