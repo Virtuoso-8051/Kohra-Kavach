@@ -1,8 +1,11 @@
 /**
  * Writes one playback time of a recorded side into instanced meshes. Vehicles are assembled from
  * simple parts, all instanced (a handful of draw calls for ~300 vehicles): bodies per class,
- * cabins / cabs / window bands, wheels, tail and head lights, braking glow, headlight cones,
- * hazard blinkers and the blue Kavach shield badge.
+ * cabins / cabs / window bands, wheels, tail and head lamp bars, hazard blinkers and the blue Kavach
+ * shield badge. Lamps also write soft glow points (tail, brake, head, hazard, Kavach alert) that
+ * the scene draws with a thinner fog, because a lamp carries through fog further than a body does.
+ * Two viewing aids: the strip of road each driver can actually see, and a blue under-glow for
+ * every vehicle that has been warned.
  */
 import { VEHICLE_FLAG } from '@kk/core/sim';
 import type { VehicleClass } from '@kk/core/protocol';
@@ -44,7 +47,6 @@ const CRASH_RED = new Color('#ff2b36');
 const LIGHT_IDLE = new Color(0.34, 0.02, 0.025);
 const LIGHT_STOPPED = new Color(0.8, 0.04, 0.05);
 const LIGHT_BRAKE = new Color(1.0, 0.05, 0.05);
-const GLOW_BRAKE = new Color(1.0, 0.12, 0.1);
 const HEADLIGHT = new Color(1.0, 0.95, 0.72);
 const AMBER_ON = new Color(1.0, 0.62, 0.0);
 const AMBER_OFF = new Color(0.25, 0.12, 0.0);
@@ -57,14 +59,65 @@ export interface FleetMeshes {
   readonly wheels: InstancedMesh;
   readonly lights: InstancedMesh;
   readonly headlights: InstancedMesh;
-  readonly glow: InstancedMesh;
-  readonly cones: InstancedMesh;
+  /** The stretch of road ahead that each moving driver can see (length = visibility). */
+  readonly sight: InstancedMesh;
+  /** Blue under-glow of vehicles whose phone has warned the driver. */
+  readonly halos: InstancedMesh;
   readonly hazards: InstancedMesh;
   readonly shields: InstancedMesh;
 }
 
 /** Instances needed per vehicle for each part (capacity = vehicles x this). */
 export const PART_CAPACITY = { wheels: 6, hazards: 4, cabins: 1 } as const;
+
+/** Soft lamp glows, drawn as camera-facing points. */
+export const GLOW_KINDS = ['run', 'brake', 'head', 'hazard', 'alert'] as const;
+export type GlowKind = (typeof GLOW_KINDS)[number];
+/** Points per vehicle of each glow kind (capacity = vehicles x this). */
+export const GLOW_PER_VEHICLE: Record<GlowKind, number> = {
+  run: 2,
+  brake: 2,
+  head: 2,
+  hazard: 4,
+  alert: 1,
+};
+
+export interface GlowBuffer {
+  readonly pos: Float32Array;
+  count: number;
+}
+export type GlowBuffers = Record<GlowKind, GlowBuffer>;
+
+export function createGlowBuffers(vehicleCount: number): GlowBuffers {
+  const make = (kind: GlowKind): GlowBuffer => ({
+    pos: new Float32Array(Math.max(1, vehicleCount * GLOW_PER_VEHICLE[kind]) * 3),
+    count: 0,
+  });
+  return {
+    run: make('run'),
+    brake: make('brake'),
+    head: make('head'),
+    hazard: make('hazard'),
+    alert: make('alert'),
+  };
+}
+
+export interface FleetView {
+  /** Length of the "what the driver sees" strip in metres; 0 hides it. */
+  readonly sightM: number;
+  /** Draw the viewing aids (sight strips, warned under-glow). */
+  readonly aids: boolean;
+}
+
+export interface FleetResult {
+  /** Camera focus (queue tail) at this time, metres along the road. */
+  readonly focus: number;
+  /** Centre of the stopped trigger vehicle once it has stalled, else NaN. */
+  readonly stalledX: number;
+  readonly stalledZ: number;
+  /** Roof height of the stalled vehicle. */
+  readonly stalledTopY: number;
+}
 
 const hash01 = (id: number, salt: number): number => {
   let h = Math.imul(id + 1, 2654435761) ^ Math.imul(salt + 7, 40503);
@@ -88,6 +141,18 @@ const identity = new Quaternion();
 const wheelQ = new Quaternion().setFromEuler(new Euler(Math.PI / 2, 0, 0));
 const euler = new Euler();
 const color = new Color();
+const world = new Vector3();
+
+/** Append a glow point at a position given in the current vehicle frame. */
+function glowAt(buf: GlowBuffer, ox: number, oy: number, oz: number): void {
+  if ((buf.count + 1) * 3 > buf.pos.length) return;
+  world.set(ox, oy, oz).applyMatrix4(base);
+  const k = buf.count * 3;
+  buf.pos[k] = world.x;
+  buf.pos[k + 1] = world.y;
+  buf.pos[k + 2] = world.z;
+  buf.count++;
+}
 
 /** child = base * local(offset, rotation, scale) */
 function put(
@@ -106,8 +171,14 @@ function put(
   mesh.setMatrixAt(index, out);
 }
 
-/** Blend two recorded frames into the meshes. Returns the camera focus (queue tail) at this time. */
-export function updateFleet(rec: SideRecording, timeS: number, m: FleetMeshes): number {
+/** Blend two recorded frames into the meshes and the glow buffers. */
+export function updateFleet(
+  rec: SideRecording,
+  timeS: number,
+  m: FleetMeshes,
+  glows: GlowBuffers,
+  view: FleetView,
+): FleetResult {
   const n = rec.vehicleCount;
   const { f0, f1, a } = frameAt(rec.frameCount, FRAME_DT_S, timeS);
   const focus = rec.focusX[f0]! * (1 - a) + rec.focusX[f1]! * a;
@@ -120,9 +191,13 @@ export function updateFleet(rec: SideRecording, timeS: number, m: FleetMeshes): 
   let wheelN = 0;
   let lightN = 0;
   let headN = 0;
-  let glowN = 0;
-  let coneN = 0;
+  let sightN = 0;
+  let haloN = 0;
   let hazardN = 0;
+  let stalledX = NaN;
+  let stalledZ = 0;
+  let stalledTopY = 0;
+  for (const kind of GLOW_KINDS) glows[kind].count = 0;
   let shieldN = 0;
   const prevF = Math.max(0, f0 - 1);
   const blink = Math.floor(timeS * 2.6) % 2 === 0;
@@ -241,22 +316,19 @@ export function updateFleet(rec: SideRecording, timeS: number, m: FleetMeshes): 
       }
     }
 
-    // ---- Tail light bar, glow when braking or down.
+    // ---- Tail lamp bar; the lamps glow through the fog, brighter when braking or down.
     const lightY = CLEARANCE + (cls === 'CAR' ? d.h * 0.4 : d.h * 0.3);
+    const lampZ = cls === 'TWO_WHEELER' ? 0.08 : d.w / 2 - 0.28;
     put(m.lights, lightN, -len / 2 - 0.02, lightY, 0, 0.1, Math.max(0.14, d.h * 0.1), d.w * 0.82);
     m.lights.setColorAt(
       lightN++,
       braking || down ? LIGHT_BRAKE : stopped ? LIGHT_STOPPED : LIGHT_IDLE,
     );
-    if (braking || down) {
-      put(m.glow, glowN, -len / 2 - 0.35, lightY, 0, 0.9, Math.max(0.5, d.h * 0.3), d.w * 1.25);
-      m.glow.setColorAt(
-        glowN++,
-        color.copy(GLOW_BRAKE).multiplyScalar(crashed ? 0.4 + 0.6 * pulse : 1),
-      );
-    }
+    const rearGlow = braking || down || stopped ? glows.brake : glows.run;
+    glowAt(rearGlow, -len / 2 - 0.12, lightY, -lampZ);
+    glowAt(rearGlow, -len / 2 - 0.12, lightY, lampZ);
 
-    // ---- Headlights and a soft cone of light ahead (only for moving, intact vehicles).
+    // ---- Headlamps, and the strip of road this driver can see (moving, intact vehicles only).
     const lamp = !crashed;
     if (lamp) {
       put(
@@ -270,9 +342,16 @@ export function updateFleet(rec: SideRecording, timeS: number, m: FleetMeshes): 
         d.w * 0.76,
       );
       m.headlights.setColorAt(headN++, HEADLIGHT);
-      if (speed > 1.5) {
-        put(m.cones, coneN++, len / 2, lightY, 0, 13, 3.4, 3.4);
+      glowAt(glows.head, len / 2 + 0.1, lightY, -lampZ);
+      glowAt(glows.head, len / 2 + 0.1, lightY, lampZ);
+      if (view.aids && view.sightM > 0 && speed > 1.5) {
+        put(m.sight, sightN++, len / 2, 0.05, 0, view.sightM, 1, LANE_W * 0.72);
       }
+    }
+    if (stalled && i === rec.triggerId) {
+      stalledX = cx;
+      stalledZ = z;
+      stalledTopY = topY;
     }
 
     // ---- Hazard blinkers at the four corners for a stopped or crashed vehicle.
@@ -292,6 +371,7 @@ export function updateFleet(rec: SideRecording, timeS: number, m: FleetMeshes): 
             0.32,
           );
           m.hazards.setColorAt(hazardN++, c);
+          if (on) glowAt(glows.hazard, sx * (len / 2), lightY + 0.1, sz * (d.w / 2));
         }
       }
     }
@@ -304,6 +384,13 @@ export function updateFleet(rec: SideRecording, timeS: number, m: FleetMeshes): 
         shieldN++,
         alerted ? color.copy(SHIELD_BLUE).lerp(SHIELD_ALERT, slow) : SHIELD_BLUE,
       );
+      if (alerted && !crashed) {
+        glowAt(glows.alert, -len * 0.05, topY + 0.9, 0);
+        if (view.aids) {
+          put(m.halos, haloN, 0, 0.07, 0, len + 5, 1, LANE_W * 1.5);
+          m.halos.setColorAt(haloN++, color.copy(SHIELD_BLUE).multiplyScalar(0.55 + 0.45 * slow));
+        }
+      }
     }
   }
 
@@ -312,11 +399,11 @@ export function updateFleet(rec: SideRecording, timeS: number, m: FleetMeshes): 
   commit(m.wheels, wheelN);
   commit(m.lights, lightN);
   commit(m.headlights, headN);
-  commit(m.glow, glowN);
-  commit(m.cones, coneN);
+  commit(m.sight, sightN);
+  commit(m.halos, haloN);
   commit(m.hazards, hazardN);
   commit(m.shields, shieldN);
-  return focus;
+  return { focus, stalledX, stalledZ, stalledTopY };
 }
 
 function commit(mesh: InstancedMesh, count: number): void {

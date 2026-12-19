@@ -133,6 +133,11 @@ const S = {
     hi: 'आप जिस कोहरा कवच सड़क पर हैं उसे अपने आप चुनता है और चलते-चलते बदलता है।',
   },
   roadSheet: { en: 'Choose road', hi: 'सड़क चुनें' },
+  roadZoneHelp: {
+    en: 'Every street of this nodal zone ({n} streets) and its highways; switches street by street.',
+    hi: 'इस नोडल ज़ोन की हर सड़क ({n} सड़कें) और उसके हाईवे; सड़क बदलने पर अपने आप बदलता है।',
+  },
+  roadDemoHelp: { en: 'Demo highway', hi: 'डेमो हाईवे' },
   privacy: {
     en: 'Your position is shared anonymously only while a journey runs, to warn drivers behind you. Nothing is linked to you.',
     hi: 'आपकी स्थिति केवल यात्रा के दौरान, बिना पहचान के, पीछे वाले चालकों को चेतावनी देने के लिए साझा होती है। कुछ भी आपसे नहीं जुड़ता।',

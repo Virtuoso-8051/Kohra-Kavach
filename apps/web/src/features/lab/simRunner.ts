@@ -29,7 +29,10 @@ export function buildLabConfig(settings: LabSettings, adoption: number): SimConf
     visibilityM: settings.visibilityM,
     densityVehPerKmPerLane: settings.densityVehPerKmPerLane,
     adoption,
-    params: { alertLatencyMedianS: settings.alertLatencyS },
+    params: {
+      alertLatencyMedianS: settings.alertLatencyS,
+      fogSpeedFactor: settings.fogSpeedFactor,
+    },
   });
 }
 
@@ -41,9 +44,15 @@ export function runSide(settings: LabSettings, side: SideId): SideRecording {
   const everySteps = Math.max(1, Math.round(FRAME_DT_S / sim.params.dtS));
   const frameDtS = everySteps * sim.params.dtS;
   const frames: SimFrame[] = [sim.frame()];
+  // The engine's own running statistics, sampled with every frame (no re-derivation in the UI).
+  const arrivalSpeed: number[] = [NaN];
+  const arrivalCount: number[] = [0];
   while (!sim.done) {
     sim.step(everySteps);
     frames.push(sim.frame());
+    const live = sim.metrics();
+    arrivalSpeed.push(live.meanSpeedAtTailArrivalMps ?? NaN);
+    arrivalCount.push(live.tailArrivals);
   }
   const n = sim.vehicles.length;
   const vehicles: VehicleStatic[] = sim.vehicles.map((v) => ({
@@ -58,6 +67,9 @@ export function runSide(settings: LabSettings, side: SideId): SideRecording {
   const focusX = new Float32Array(frameCount);
   const hazardTailM = new Float32Array(frameCount);
   const hazardFirstReportS = new Float32Array(frameCount);
+  const warnedCum = new Uint16Array(frameCount);
+  const everWarned = new Uint8Array(n);
+  let warned = 0;
   const metrics = sim.metrics();
   const triggerId = metrics.triggerVehicleId;
   const nominalTriggerM = config.trigger?.positionM ?? config.roadLengthM / 3;
@@ -77,6 +89,10 @@ export function runSide(settings: LabSettings, side: SideId): SideRecording {
       x[f * n + i] = xi;
       speed[f * n + i] = fr.speedMps[i] ?? 0;
       flags[f * n + i] = fl;
+      if ((fl & VEHICLE_FLAG.ALERTED) !== 0 && everWarned[i] === 0) {
+        everWarned[i] = 1;
+        warned++;
+      }
       if (fl & VEHICLE_FLAG.EXITED) continue;
       const stopped =
         (fl & (VEHICLE_FLAG.CRASHED | VEHICLE_FLAG.STALLED)) !== 0 ||
@@ -89,6 +105,7 @@ export function runSide(settings: LabSettings, side: SideId): SideRecording {
     const target = Number.isFinite(tail) ? tail : anchor - (vehicles[triggerId ?? 0]?.lengthM ?? 0);
     focus += (target - focus) * alpha;
     focusX[f] = focus;
+    warnedCum[f] = warned;
     let hTail = Infinity;
     let hFirst = Infinity;
     for (const h of fr.hazards) {
@@ -115,6 +132,11 @@ export function runSide(settings: LabSettings, side: SideId): SideRecording {
     roadLengthM: config.roadLengthM,
     triggerM,
     highEnergyDeltaVMps: sim.params.highEnergyDeltaVMps,
+    warnedCum,
+    triggerId: triggerId ?? -1,
+    triggerTimeS: metrics.triggerTimeS ?? -1,
+    arrivalSpeedMps: Float32Array.from(arrivalSpeed),
+    arrivals: Uint16Array.from(arrivalCount),
   };
 }
 
@@ -128,6 +150,9 @@ export function transferablesOf(r: SideRecording): Transferable[] {
     r.focusX.buffer,
     r.hazardTailM.buffer,
     r.hazardFirstReportS.buffer,
+    r.warnedCum.buffer,
+    r.arrivalSpeedMps.buffer,
+    r.arrivals.buffer,
   ];
 }
 

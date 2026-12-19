@@ -46,12 +46,12 @@ test.describe('landing page', () => {
     ).toBeVisible();
   });
 
-  test('the hero fog slider updates the safe speed', async ({ page }) => {
-    await page.goto('/');
-    await page.getByTestId('hero-visibility').fill('50');
-    await expect(page.getByTestId('hero-safe-speed')).toHaveText('54');
-    await page.getByTestId('hero-visibility').fill('300');
-    await expect(page.getByTestId('hero-safe-speed')).toHaveText('156');
+  test('the safe-speed slider updates the safe speed', async ({ page }) => {
+    await page.goto('/#safe-speed');
+    await page.getByTestId('visibility-slider').fill('50');
+    await expect(page.getByTestId('safe-speed-value')).toHaveText('54');
+    await page.getByTestId('visibility-slider').fill('300');
+    await expect(page.getByTestId('safe-speed-value')).toHaveText('156');
   });
 
   test('the problem section shows the sourced numbers', async ({ page }) => {
@@ -63,61 +63,172 @@ test.describe('landing page', () => {
     await expect(section.getByText('Draft AIS-230', { exact: true })).toBeVisible();
   });
 
-  test('one 3D simulation: six story steps follow the scroll and can be selected', async ({
+  test('explainer film: one 3D film on the home page, subtitles, mechanism labels, result', async ({
     page,
   }) => {
-    await page.goto('/#story');
-    await expect(page.getByTestId('how-step-1')).toHaveAttribute('aria-pressed', 'true');
-    // The hero and the story are the same scene: exactly one 3D canvas on the page.
-    await expect(page.getByRole('img', { name: /3D simulation: cars cruise in fog/ })).toHaveCount(
-      1,
+    test.setTimeout(180_000);
+    await page.goto('/');
+    const film = page.getByTestId('film');
+    await expect(film).toHaveAttribute('data-ready', 'true', { timeout: 90_000 });
+    // The one simulation on the page: a single film canvas, labelled for screen readers.
+    await expect(page.getByRole('img', { name: /Simulated 3D film/ })).toHaveCount(1);
+    await expect(page.getByTestId('film-stage')).toContainText('Simulated');
+    // It starts by itself once the whole frame is on screen, with the first subtitle.
+    await page.getByTestId('film-stage').scrollIntoViewIfNeeded();
+    await expect(film).toHaveAttribute('data-status', 'playing', { timeout: 30_000 });
+    await expect(page.getByTestId('film-caption')).toHaveAttribute('data-caption', 'fog', {
+      timeout: 60_000,
+    });
+    await expect(page.getByTestId('film-caption')).toContainText('You can see 30 metres');
+    // Never more than one subtitle line.
+    await expect(page.getByTestId('film-caption')).toHaveCount(1);
+
+    await page.getByTestId('film-toggle').click();
+    await expect(film).toHaveAttribute('data-status', 'paused');
+    const seek = (t: number) =>
+      page.evaluate(
+        (x) => (window as unknown as { __kkFilm: { seek(t: number): void } }).__kkFilm.seek(x),
+        t,
+      );
+
+    await seek(9);
+    await expect(film).toHaveAttribute('data-beat', 'without');
+    await expect(page.getByTestId('film-caption')).toContainText('Without Kohra Kavach');
+    await seek(18);
+    await expect(page.getByTestId('film-caption')).toContainText(
+      'Same fog. Same road. With Kohra Kavach.',
     );
-    await expect(page.getByTestId('story')).toBeVisible();
-    await page.getByTestId('how-step-3').click();
-    await expect(page.getByTestId('how-step-3')).toHaveAttribute('aria-pressed', 'true', {
-      timeout: 15_000,
-    });
-    await expect(page.getByText('A queue forms')).toBeVisible();
-    await page.getByTestId('how-step-4').click();
-    await expect(page.getByText('The phone pulses to AWS IoT Core')).toBeVisible({
-      timeout: 15_000,
-    });
-    await page.getByTestId('how-step-6').click();
-    await expect(page.getByTestId('how-step-6')).toHaveAttribute('aria-pressed', 'true', {
-      timeout: 15_000,
-    });
-    await expect(page.getByText('Followers stop with room to spare')).toBeVisible();
+    // How it works: every step is a visual with a tiny label.
+    await seek(23.5);
+    await expect(page.getByTestId('film-label-detect')).toBeVisible();
+    await expect(page.getByTestId('film-label-detect')).toContainText('GPS + motion sensors');
+    await seek(31);
+    await expect(page.getByTestId('film-label-iot')).toContainText('AWS IoT Core');
+    await expect(page.getByTestId('film-label-iot')).toBeVisible();
+    await expect(page.getByTestId('film-label-latency')).toContainText('190–290 ms');
+    await expect(page.getByTestId('film-label-lambda')).toContainText('AWS Lambda');
+    await expect(page.getByTestId('film-label-other')).toContainText('Other side: no alert');
+    await expect(page.getByTestId('film-label-other')).toBeVisible();
+    await seek(34);
+    await expect(page.getByTestId('film-caption')).toHaveText(
+      'आगे गाड़ी रुकी है · Vehicle stopped ahead, 300 m',
+    );
+    await expect(page.getByTestId('film-label-iot')).toBeHidden();
+    // Operator side.
+    await seek(44.5);
+    const op = page.getByTestId('film-operator');
+    await expect(op).toBeVisible();
+    await expect(op).toContainText('Incident opened · km 112');
+    await expect(op).toContainText('Amazon SNS email');
+    await expect(op).toContainText('Operator acknowledges');
+    await expect(op).toContainText('AWS Step Functions workflow');
+    // Result from the real Monte Carlo run, then the wordmark and one call to action.
+    await seek(48.5);
+    const result = page.getByTestId('film-result');
+    await expect(result).toBeVisible();
+    await expect(result).toContainText('92%');
+    await expect(result).toContainText('16,800 simulated fog pile-ups on AWS');
+    await expect(result).toContainText('17.4 → 1.46 collisions per pile-up at 30 m visibility');
+    await seek(53);
+    await expect(page.getByTestId('film-outro')).toBeVisible();
+    await expect(page.getByTestId('film-cta')).toHaveAttribute('href', '/drive');
+    if (shotDir) {
+      mkdirSync(shotDir, { recursive: true });
+      await page.getByTestId('film-stage').screenshot({ path: join(shotDir, 'film-outro.png') });
+    }
+    // Replay starts again from the top; chapters jump.
+    await page.getByTestId('film-replay').click();
+    await expect(film).toHaveAttribute('data-status', 'playing');
+    await expect(film).toHaveAttribute('data-beat', 'fog');
+    await page.getByTestId('film-chapter-how').click();
+    await expect(film).toHaveAttribute('data-beat', 'how');
   });
 
-  test('the vehicle models load and the scene renders without errors', async ({ page }) => {
+  test('explainer film: cinema mode is a clean 16:9 frame and Escape leaves it', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.goto('/?autoplay=0');
+    await expect(page.getByTestId('film')).toHaveAttribute('data-ready', 'true', {
+      timeout: 90_000,
+    });
+    await page.getByTestId('film-cinema').click();
+    const box = await page.getByTestId('film-stage').boundingBox();
+    expect(box).toEqual({ x: 0, y: 0, width: 1920, height: 1080 });
+    // No page chrome: the film covers the header.
+    const covered = await page.evaluate(
+      () => !!document.elementFromPoint(900, 30)?.closest('[data-testid="film"]'),
+    );
+    expect(covered).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect
+      .poll(async () => (await page.getByTestId('film-stage').boundingBox())?.width ?? 0)
+      .toBeLessThan(1400);
+    // The same clean frame straight from a link, for recording.
+    await page.goto('/?cinema=1&autoplay=0');
+    await expect(page.getByTestId('film')).toHaveAttribute('data-ready', 'true', {
+      timeout: 90_000,
+    });
+    expect(await page.getByTestId('film-stage').boundingBox()).toEqual({
+      x: 0,
+      y: 0,
+      width: 1920,
+      height: 1080,
+    });
+  });
+
+  test('explainer film: Hindi subtitles and labels', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.addInitScript(() => localStorage.setItem('kk.lang', 'hi'));
+    await page.goto('/?t=3');
+    await expect(page.getByTestId('film')).toHaveAttribute('data-ready', 'true', {
+      timeout: 90_000,
+    });
+    await expect(page.getByTestId('film-caption')).toContainText('घना कोहरा');
+    await page.evaluate(() =>
+      (window as unknown as { __kkFilm: { seek(t: number): void } }).__kkFilm.seek(31),
+    );
+    await expect(page.getByTestId('film-label-other')).toContainText('दूसरी ओर');
+  });
+
+  test('the film assets load and the scene renders without errors', async ({ page }) => {
+    test.setTimeout(120_000);
     const bad: string[] = [];
     page.on('pageerror', (e) => bad.push(e.message));
     page.on('response', (r) => {
-      if (r.url().includes('/models/') && !r.ok()) bad.push(`${r.status()} ${r.url()}`);
+      if (/\/(film|models)\//.test(r.url()) && !r.ok()) bad.push(`${r.status()} ${r.url()}`);
     });
-    const models = page.waitForResponse((r) => r.url().endsWith('/models/sedan.glb'));
+    const sky = page.waitForResponse((r) => r.url().endsWith('/film/dawn_sky_1k.hdr'));
     await page.goto('/');
-    expect((await models).ok()).toBe(true);
+    expect((await sky).ok()).toBe(true);
+    await expect(page.getByTestId('film')).toHaveAttribute('data-ready', 'true', {
+      timeout: 90_000,
+    });
     await page.waitForTimeout(1500);
     expect(bad).toEqual([]);
   });
 
-  test('reduced motion: no pinned scroll, steps still switch the frozen scene', async ({
+  test('reduced motion: the film does not start by itself; play and chapters still work', async ({
     browser,
   }) => {
+    test.setTimeout(120_000);
     const context = await browser.newContext({ reducedMotion: 'reduce' });
     const page = await context.newPage();
-    await page.goto('/#story');
-    await expect(page.getByTestId('how-step-1')).toHaveAttribute('aria-pressed', 'true');
-    await page.getByTestId('how-step-5').click();
-    await expect(page.getByTestId('how-step-5')).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText('A warning wave runs back')).toBeVisible();
-    const h = await page.getByTestId('story').evaluate((el) => el.getBoundingClientRect().height);
-    expect(h).toBeLessThan(1200);
+    await page.goto('/');
+    const film = page.getByTestId('film');
+    await expect(film).toHaveAttribute('data-ready', 'true', { timeout: 90_000 });
+    await expect(page.getByTestId('film-play')).toBeVisible();
+    await expect(film).toHaveAttribute('data-status', 'idle');
+    await page.getByTestId('film-chapter-result').click();
+    await expect(film).toHaveAttribute('data-beat', 'result');
+    await expect(film).toHaveAttribute('data-status', 'idle');
+    await page.getByTestId('film-play').click();
+    await expect(film).toHaveAttribute('data-status', 'playing');
     await context.close();
   });
 
-  test('without WebGL the steps and the safe-speed slider still work', async ({ browser }) => {
+  test('without WebGL the same story is told in words', async ({ browser }) => {
     const context = await browser.newContext();
     await context.addInitScript(() => {
       const orig = HTMLCanvasElement.prototype.getContext;
@@ -129,13 +240,14 @@ test.describe('landing page', () => {
     });
     const page = await context.newPage();
     await page.goto('/');
-    await expect(page.getByText(/3D simulation needs WebGL/)).toBeVisible();
-    await page.getByTestId('how-step-4').click();
-    await expect(page.getByTestId('how-step-4')).toHaveAttribute('aria-pressed', 'true', {
-      timeout: 15_000,
-    });
-    await page.getByTestId('hero-visibility').fill('50');
-    await expect(page.getByTestId('hero-safe-speed')).toHaveText('54');
+    await expect(page.getByText(/The 3D film needs WebGL/)).toBeVisible();
+    const words = page.getByTestId('film-words');
+    await expect(words).toHaveAttribute('open', '');
+    await expect(words).toContainText('AWS IoT Core over MQTT');
+    await expect(words).toContainText('92% fewer collisions');
+    await page.goto('/#safe-speed');
+    await page.getByTestId('visibility-slider').fill('50');
+    await expect(page.getByTestId('safe-speed-value')).toHaveText('54');
     await context.close();
   });
 
@@ -211,9 +323,7 @@ test.describe('landing page', () => {
       await page.screenshot({ path: join(shotDir, 'v4-landing-mid-scroll.png') });
     }
     // Exactly one story canvas besides the background one.
-    await expect(page.getByRole('img', { name: /3D simulation: cars cruise in fog/ })).toHaveCount(
-      1,
-    );
+    await expect(page.getByRole('img', { name: /Simulated 3D film/ })).toHaveCount(1);
   });
 
   test('3D valley: reduced motion draws a still frame; phones get the light version', async ({

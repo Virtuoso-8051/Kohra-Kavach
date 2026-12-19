@@ -3,7 +3,7 @@
  *   npx tsx tools/web-config/build.ts [--out path] [--stage prod]
  */
 import { execFileSync } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
 import { DescribeKeyCommand, LocationClient } from '@aws-sdk/client-location';
@@ -27,8 +27,32 @@ function buildId(): string {
   }
 }
 
+/**
+ * Optional real display name of the nodal zone. Real place names never live in the repository: they
+ * come from the git-ignored infra/private/zone-names.json ({ zoneDisplayName, zoneDisplayNameHi }).
+ * The Control Room reads them from /config.json and falls back to the zone file's generic name.
+ */
+async function zoneDisplayNames(): Promise<{ zoneDisplayName?: string; zoneDisplayNameHi?: string }> {
+  const file = path.join(REPO_ROOT, 'infra/private/zone-names.json');
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await readFile(file, 'utf8'));
+  } catch {
+    return {};
+  }
+  const pick = (k: string): string | undefined => {
+    const v = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>)[k] : undefined;
+    return typeof v === 'string' && v.trim() !== '' ? v.trim().slice(0, 80) : undefined;
+  };
+  const name = pick('zoneDisplayName');
+  const nameHi = pick('zoneDisplayNameHi');
+  return { ...(name ? { zoneDisplayName: name } : {}), ...(nameHi ? { zoneDisplayNameHi: nameHi } : {}) };
+}
+
 async function main(): Promise<void> {
   const [realtime, maps, api] = await Promise.all([stackOutputs(STACKS.realtime), stackOutputs(STACKS.maps), stackOutputs(STACKS.api)]);
+  // Operator sign-in is optional: without KkIncidents the Control Room simply hides it.
+  const incidents = await stackOutputs(STACKS.incidents).catch(() => ({}) as Record<string, string>);
   const keyName = requireOutput(maps, STACKS.maps, 'MapsApiKeyName');
   const loc = new LocationClient({ region: REGION, credentials: adminCredentials() });
   const key = (await loc.send(new DescribeKeyCommand({ KeyName: keyName }))).Key;
@@ -42,14 +66,29 @@ async function main(): Promise<void> {
     apiBaseUrl: requireOutput(api, STACKS.api, 'ApiBaseUrl'),
     mapStyleUrl: mapStyleUrl(REGION, 'Standard', key, 'Light'),
     satelliteStyleUrl: mapStyleUrl(REGION, 'Hybrid', key),
+    ...(incidents.UserPoolId && incidents.UserPoolClientId ? { userPoolId: incidents.UserPoolId, userPoolClientId: incidents.UserPoolClientId } : {}),
     buildId: buildId(),
   });
 
+  // RuntimeConfig strips unknown keys, so the optional zone names are merged after validation.
+  const names = await zoneDisplayNames();
   const out = values.out ?? '';
   await mkdir(path.dirname(out), { recursive: true });
-  await writeFile(out, `${JSON.stringify(config, null, 2)}\n`);
+  await writeFile(out, `${JSON.stringify({ ...config, ...names }, null, 2)}\n`);
   console.log(`wrote ${out}`);
-  console.log(JSON.stringify({ ...config, mapStyleUrl: '<redacted key>', satelliteStyleUrl: '<redacted key>' }, null, 2));
+  console.log(
+    JSON.stringify(
+      {
+        ...config,
+        mapStyleUrl: '<redacted key>',
+        satelliteStyleUrl: '<redacted key>',
+        ...(names.zoneDisplayName ? { zoneDisplayName: '<private>' } : {}),
+        ...(names.zoneDisplayNameHi ? { zoneDisplayNameHi: '<private>' } : {}),
+      },
+      null,
+      2,
+    ),
+  );
 }
 
 main().catch((err: unknown) => {

@@ -1,7 +1,7 @@
 import { pointAtChainage } from '@kk/core/geo';
 import type { Carriageway, HazardState } from '@kk/core/protocol';
 import { describe, expect, it } from 'vitest';
-import { holderFromConflict, startGhostFleet } from './ghostFleet';
+import { holderFromConflict, startGhostFleet, stopGhostFleet } from './ghostFleet';
 import {
   VEHICLE_SIZE,
   partRing,
@@ -10,77 +10,7 @@ import {
   vehicleSpecs,
   type PartSpec,
 } from './geometry';
-import { HistoryBuffer, type HistoryVehicle } from './history';
 import { useControlStore } from './store';
-
-const veh = (
-  sid: string,
-  lat: number,
-  lon: number,
-  over: Partial<HistoryVehicle> = {},
-): HistoryVehicle => ({
-  sid,
-  lat,
-  lon,
-  headingDeg: 90,
-  speedMps: 10,
-  src: 'ghost',
-  vclass: 'CAR',
-  crashed: false,
-  demo: true,
-  corridor: 'test-highway-b',
-  cw: 'sb',
-  ...over,
-});
-
-describe('history buffer', () => {
-  const T = 1_800_000_000_000;
-  const buf = () => {
-    const h = new HistoryBuffer(10_000, 1000);
-    for (let i = 0; i <= 12; i++) {
-      h.capture({
-        tMs: T + i * 1000,
-        vehicles: [veh('a-0001', 25.5, 85.1 + i * 0.001)],
-        hazards: [],
-      });
-    }
-    return h;
-  };
-
-  it('keeps only the window and ignores frames that arrive too soon', () => {
-    const h = buf();
-    expect(h.spanS()).toBe(10);
-    expect(h.capture({ tMs: T + 12_100, vehicles: [], hazards: [] })).toBe(false);
-  });
-
-  it('interpolates vehicles between frames and holds the hazards of the earlier one', () => {
-    const h = buf();
-    const s = h.sample(T + 5500)!;
-    expect(s.vehicles[0]!.lon).toBeCloseTo(85.1 + 0.0055, 6);
-  });
-
-  it('filters by corridor and hides vehicles with no nearby sample', () => {
-    const h = new HistoryBuffer();
-    h.capture({
-      tMs: T,
-      vehicles: [veh('a-0001', 25.5, 85.1), veh('b-0001', 27, 78, { corridor: 'yamuna-exp' })],
-      hazards: [],
-    });
-    h.capture({ tMs: T + 1000, vehicles: [], hazards: [] });
-    expect(h.sample(T, 'yamuna-exp')!.vehicles.map((v) => v.sid)).toEqual(['b-0001']);
-    expect(h.sample(T + 900, 'test-highway-b')!.vehicles).toHaveLength(1);
-  });
-
-  it('marks the first appearance and each status change of a hazard', () => {
-    const h = new HistoryBuffer();
-    const hz = (status: HazardState['status']) =>
-      ({ hazardId: 'hz-000001', corridor: 'test-highway-b', status }) as HazardState;
-    h.capture({ tMs: T, vehicles: [], hazards: [hz('CANDIDATE')] });
-    h.capture({ tMs: T + 1000, vehicles: [], hazards: [hz('CANDIDATE')] });
-    h.capture({ tMs: T + 2000, vehicles: [], hazards: [hz('CONFIRMED')] });
-    expect(h.marks().map((m) => m.status)).toEqual(['CANDIDATE', 'CONFIRMED']);
-  });
-});
 
 describe('3D vehicle shapes', () => {
   const inside = (kind: Parameters<typeof vehicleSpecs>[0]) => {
@@ -190,31 +120,80 @@ describe('ghost fleet client', () => {
   });
 });
 
-describe('selection and replay state', () => {
-  it('selecting a vehicle starts the chase; changing corridor drops it', () => {
+describe('ghost fleet stop client', () => {
+  const reply = (status: number, body: unknown) => async () =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const running = {
+    runId: 'sc-202612200000-abcd1234',
+    kind: 'SCENARIO',
+    status: 'RUNNING',
+    startedMs: 1_800_000_000_000,
+  };
+  it('posts to /v1/runs/{id}/stop with the demo key and keeps waiting while the run still says RUNNING', async () => {
+    let seen: { url: string; init?: RequestInit } | null = null;
+    const r = await stopGhostFleet('https://api.test/', running.runId, 'k1', async (url, init) => {
+      seen = { url, ...(init ? { init } : {}) };
+      return reply(202, running)();
+    });
+    expect(seen!.url).toBe(`https://api.test/v1/runs/${running.runId}/stop`);
+    expect(seen!.init!.method).toBe('POST');
+    expect((seen!.init!.headers as Record<string, string>)['x-kk-demo-key']).toBe('k1');
+    expect(r).toMatchObject({ ok: true, finished: false });
+  });
+  it('treats a finished run (200 SUCCEEDED or 409) as stopped, 404 and 401 as errors', async () => {
+    expect(
+      await stopGhostFleet(
+        'https://a',
+        'sc-1234567',
+        null,
+        reply(200, { ...running, status: 'SUCCEEDED' }),
+      ),
+    ).toMatchObject({ ok: true, finished: true });
+    expect(
+      await stopGhostFleet('https://a', 'sc-1234567', null, reply(409, { message: 'done' })),
+    ).toMatchObject({ ok: true, finished: true });
+    expect(await stopGhostFleet('https://a', 'sc-1234567', null, reply(404, {}))).toMatchObject({
+      ok: false,
+      kind: 'not-found',
+    });
+    expect(await stopGhostFleet('https://a', 'sc-1234567', null, reply(401, {}))).toMatchObject({
+      ok: false,
+      kind: 'key',
+    });
+    const down = await stopGhostFleet('https://a', 'sc-1234567', null, async () => {
+      throw new Error('x');
+    });
+    expect(down).toMatchObject({ ok: false, kind: 'unreachable' });
+  });
+});
+
+describe('view and selection state', () => {
+  it('selecting a vehicle starts the chase; switching view drops it', () => {
     const st = useControlStore.getState();
     st.reset();
+    st.setView('zone');
     st.selectVehicle('veh-00000001');
     expect(useControlStore.getState()).toMatchObject({
       followMode: 'vehicle',
       selectedSid: 'veh-00000001',
     });
-    st.setCorridor('zone-street');
-    expect(useControlStore.getState()).toMatchObject({ followMode: 'auto', selectedSid: null });
+    st.setView('yamuna');
+    expect(useControlStore.getState()).toMatchObject({
+      followMode: 'auto',
+      selectedSid: null,
+      view: 'yamuna',
+    });
   });
-  it('a camera request stops the follow and carries an increasing nonce', () => {
+  it('a camera request ends a vehicle chase, keeps auto-follow, and carries an increasing nonce', () => {
     const st = useControlStore.getState();
+    st.setFollowMode('auto');
     st.requestCamera({ kind: 'point', lat: 1, lon: 2 });
     const a = useControlStore.getState().cameraRequest!.nonce;
     st.requestCamera({ kind: 'point', lat: 1, lon: 2 });
     expect(useControlStore.getState().cameraRequest!.nonce).toBe(a + 1);
-    expect(useControlStore.getState().followMode).toBe('off');
-  });
-  it('going live clears the replay and pauses it', () => {
-    const st = useControlStore.getState();
-    st.setReplay(30);
-    st.setReplayPlaying(true);
-    st.setReplay(null);
-    expect(useControlStore.getState()).toMatchObject({ replayOffsetS: null, replayPlaying: false });
+    expect(useControlStore.getState().followMode).toBe('auto');
+    st.selectVehicle('veh-00000002');
+    st.requestCamera({ kind: 'point', lat: 1, lon: 2 });
+    expect(useControlStore.getState()).toMatchObject({ followMode: 'off', selectedSid: null });
   });
 });

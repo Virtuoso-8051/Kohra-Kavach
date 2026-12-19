@@ -18,6 +18,9 @@ import {
   planPublishes,
 } from '../src/lib/fusion-store.js';
 import { resetIotClient } from '../src/lib/iot.js';
+import { corridorById } from '../src/lib/corridors.js';
+import { ACTIVE_ZONE_PK } from '../src/lib/zone-active.js';
+import { GetCommand } from '@aws-sdk/lib-dynamodb';
 import { CW, CORRIDOR, fakeDynamo, report, ruleEvent, telemetry } from './pipeline-fixtures.js';
 import { context, httpEvent, parseBody } from './fixtures.js';
 
@@ -157,6 +160,29 @@ describe('fusion handler', () => {
   });
 });
 
+describe('nodal-zone streets', () => {
+  it('a report on a zone street is fused, registered as active, swept by the tick and served by GET /v1/state', async () => {
+    const db = fakeDynamo();
+    const street = corridorById('z1-s0001')!;
+    const cw = street.carriageways[0]!;
+    const r = report({ corridor: street.id, cw: cw.id, chainageM: Math.min(150, cw.lengthM / 2), band: 0 });
+    const res = await fusionHandler(ruleEvent(r, topics.rep(street.id, cw.id, 0)));
+    expect(res.kind).toBe('report');
+    expect(published().some((p) => p.topic === topics.haz(street.id, cw.id, 0))).toBe(true);
+    expect(db.table('hz').get(`${ACTIVE_ZONE_PK}|${street.id}#${cw.id}`)).toMatchObject({ corridor: street.id, cw: cw.id });
+
+    const gets = () => db.ddb.commandCalls(GetCommand).filter((c) => c.args[0].input.Key?.pk === `${street.id}#${cw.id}`).length;
+    const before = gets();
+    await fusionHandler({ kind: 'tick' }, context);
+    expect(gets()).toBeGreaterThan(before);
+    // Streets without a report are never swept.
+    expect(db.ddb.commandCalls(GetCommand).some((c) => String(c.args[0].input.Key?.pk).startsWith('z1-s0002#'))).toBe(false);
+
+    const body = StateSnapshot.parse(parseBody(await stateHandler(httpEvent(), context)));
+    expect(body.hazardBands.some((b) => b.corridor === street.id && b.hazards.length > 0)).toBe(true);
+  });
+});
+
 describe('GET /v1/state reads the fusion state', () => {
   it('returns the fused hazard band', async () => {
     fakeDynamo();
@@ -234,8 +260,8 @@ describe('fog handler', () => {
       }),
     );
     const res = await fogHandler();
-    const City = res.corridors.find((c) => c.corridor === CORRIDOR);
-    expect(City).toMatchObject({ published: true, metarFallback: false });
+    const hwyB = res.corridors.find((c) => c.corridor === CORRIDOR);
+    expect(hwyB).toMatchObject({ published: true, metarFallback: false });
     const msg = published().find((p) => p.topic === topics.fog(CORRIDOR));
     const fog = FogState.parse(msg?.body);
     expect(fog.bands.length).toBeGreaterThan(0);

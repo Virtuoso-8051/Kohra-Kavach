@@ -2,13 +2,23 @@ import { Canvas } from '@react-three/fiber';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '../../../lib/cn';
 
+let webglOk: boolean | null = null;
+
+/**
+ * Whether WebGL can be used. Probed once and remembered, and the probe context is released at once:
+ * browsers allow only a handful of live WebGL contexts and drop the oldest one beyond that.
+ */
 export function webglAvailable(): boolean {
+  if (webglOk !== null) return webglOk;
   try {
     const c = document.createElement('canvas');
-    return !!(c.getContext('webgl2') ?? c.getContext('webgl'));
+    const gl = (c.getContext('webgl2') ?? c.getContext('webgl')) as WebGLRenderingContext | null;
+    webglOk = !!gl;
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
   } catch {
-    return false;
+    webglOk = false;
   }
+  return webglOk;
 }
 
 /**

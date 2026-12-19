@@ -27,6 +27,17 @@ export function RootLayout() {
     if (apply && shouldAutoApply(pathname, needRefresh)) void apply();
   }, [pathname]);
 
+  // A new build that finishes downloading while the user is NOT in Drive mode is activated at once,
+  // so a plain reload shows the latest site. Drive keeps the manual "Update" bar: a reload there would end a journey.
+  useEffect(() => {
+    const apply = () => {
+      const { needRefresh, apply: doApply } = useUpdateStore.getState();
+      if (doApply && shouldAutoApply(window.location.pathname, needRefresh)) void doApply();
+    };
+    apply();
+    return useUpdateStore.subscribe(apply);
+  }, []);
+
   return (
     <>
       <a

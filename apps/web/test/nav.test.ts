@@ -31,7 +31,7 @@ const ROUTE_RESPONSE = {
   Routes: [
     {
       Summary: { Distance: 2224, Duration: 200 },
-      MajorRoadLabels: [{ RouteNumber: { Value: 'Highway A' } }],
+      MajorRoadLabels: [{ RouteNumber: { Value: 'NH-48' } }],
       Legs: [
         {
           Geometry: {
@@ -56,7 +56,7 @@ const ROUTE_RESPONSE = {
                 Distance: 1112,
                 Duration: 100,
                 GeometryOffset: 1,
-                Instruction: 'Turn right onto Highway A. Go for 1.1 km.',
+                Instruction: 'Turn right onto NH-48. Go for 1.1 km.',
                 TurnStepDetails: { SteeringDirection: 'Right' },
               },
               {
@@ -101,26 +101,26 @@ describe('Location API (Places + Routes v2 with the map key)', () => {
     const { f, calls } = fakeFetch(() => ({
       ResultItems: [
         {
-          Title: 'Town, State, India',
+          Title: 'Test Town, Test State, India',
           SuggestResultItemType: 'Place',
-          Place: { PlaceId: 'p1', Address: { Label: 'Town, State, India' } },
+          Place: { PlaceId: 'p1', Address: { Label: 'Test Town, Test State, India' } },
         },
-        { Title: 'gaya ji temple', SuggestResultItemType: 'Query', Query: { QueryId: 'q' } },
+        { Title: 'test town temple', SuggestResultItemType: 'Query', Query: { QueryId: 'q' } },
       ],
     }));
     const api: LocationApiConfig = { region: 'ap-south-1', key: 'K', fetch: f };
-    const r = await suggestPlaces(api, 'Town', { lat: 25.6, lon: 85.1 }, 'en');
+    const r = await suggestPlaces(api, 'Test Town', { lat: 25.6, lon: 85.1 }, 'en');
     expect(calls[0]!.url).toBe('https://places.geo.ap-south-1.amazonaws.com/v2/suggest?key=K');
     expect(calls[0]!.body).toMatchObject({
-      QueryText: 'Town',
+      QueryText: 'Test Town',
       BiasPosition: [85.1, 25.6],
       Filter: { IncludeCountries: ['IND'] },
     });
     expect(r).toEqual([
-      { id: 'p1', title: 'Town', subtitle: 'State, India', position: null, kind: 'place' },
+      { id: 'p1', title: 'Test Town', subtitle: 'Test State, India', position: null, kind: 'place' },
       {
-        id: 'q:gaya ji temple',
-        title: 'gaya ji temple',
+        id: 'q:test town temple',
+        title: 'test town temple',
         subtitle: '',
         position: null,
         kind: 'query',
@@ -138,11 +138,11 @@ describe('Location API (Places + Routes v2 with the map key)', () => {
     const api: LocationApiConfig = { region: 'ap-south-1', key: 'K', fetch: f };
     const p = await resolveSuggestion(
       api,
-      { id: 'p/1', title: 'Town', subtitle: '', position: null, kind: 'place' },
+      { id: 'p/1', title: 'Test Town', subtitle: '', position: null, kind: 'place' },
       null,
       'en',
     );
-    expect(p).toEqual({ title: 'Town', lat: 24.78, lon: 84.99 });
+    expect(p).toEqual({ title: 'Test Town', lat: 24.78, lon: 84.99 });
     expect(calls[0]!.url).toContain('/v2/place/p%2F1?language=en&key=K');
     const q = await resolveSuggestion(
       api,
@@ -158,9 +158,9 @@ describe('Location API (Places + Routes v2 with the map key)', () => {
     expect(r.coords).toHaveLength(3); // duplicate vertex dropped
     expect(r.distanceM).toBe(2224);
     expect(r.durationS).toBe(200);
-    expect(r.roads).toEqual(['Highway A']);
+    expect(r.roads).toEqual(['NH-48']);
     expect(r.steps.map((s) => s.kind)).toEqual(['depart', 'right', 'arrive']);
-    expect(r.steps[1]!.instruction).toBe('Turn right onto Highway A.');
+    expect(r.steps[1]!.instruction).toBe('Turn right onto NH-48.');
     expect(r.steps[1]!.atM).toBeCloseTo(1112, -1);
     expect(r.steps[2]!.atM).toBeCloseTo(2224, -1);
     expect(parseRoute({ Routes: [] })).toBeNull();
@@ -221,7 +221,7 @@ describe('automatic road choice during a journey', () => {
   const nh = corridor('test-highway-a');
   const all = [pg, nh];
   const onPg = { lat: 25.577627, lon: 85.127336, accuracyM: 5 };
-  // Far south on Highway A (Locality side), well away from the City–Town road.
+  // Far south on Test Highway A, well away from Test Highway B.
   const sb = nh.carriageways[0]!.coords;
   const nh0 = sb[Math.floor(sb.length * 0.85)]!;
   const onNh = { lat: nh0[1], lon: nh0[0], accuracyM: 5 };

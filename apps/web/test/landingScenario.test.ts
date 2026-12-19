@@ -13,13 +13,6 @@ import {
   vehiclePose,
   waveZ,
 } from '../src/features/landing/scene/kinematics';
-import {
-  BEAT_COUNT,
-  BEAT_EDGES,
-  beatAt,
-  beatMid,
-  timeAt,
-} from '../src/features/landing/scene/stages';
 
 describe('landing scenario', () => {
   const sc = buildScenario(4);
@@ -83,25 +76,5 @@ describe('landing scenario', () => {
   it('phones draw fewer followers', () => {
     expect(buildScenario(2).vehicles.length).toBe(6);
     expect(buildScenario(0).vehicles.length).toBe(4);
-  });
-});
-
-describe('scroll beats', () => {
-  it('has six beats and maps progress to monotonic script time', () => {
-    expect(BEAT_COUNT).toBe(6);
-    let last = -1;
-    for (let p = 0; p <= 1; p += 0.01) {
-      const t = timeAt(p);
-      expect(t).toBeGreaterThanOrEqual(last);
-      last = t;
-    }
-    expect(timeAt(0)).toBe(0);
-    expect(timeAt(BEAT_EDGES[1])).toBeCloseTo(TRUCK_BRAKE_START_S, 9);
-    expect(timeAt(1)).toBeGreaterThan(buildScenario(4).settledS - 0.5);
-  });
-
-  it('beatAt and beatMid agree', () => {
-    for (let i = 0; i < BEAT_COUNT; i++) expect(beatAt(beatMid(i))).toBe(i);
-    expect(beatAt(1)).toBe(BEAT_COUNT - 1);
   });
 });

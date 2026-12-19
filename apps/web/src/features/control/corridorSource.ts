@@ -30,8 +30,8 @@ export async function loadControlCorridor(id: string): Promise<Corridor> {
 export const FALLBACK_CORRIDORS: CorridorIndexEntry[] = [
   {
     id: 'test-highway-a',
-    name: 'Highway A (Locality–Locality)',
-    nameHi: 'एनएच-22 (इलाका–इलाका)',
+    name: 'Test Highway A (divided)',
+    nameHi: 'टेस्ट हाईवे A',
     bbox: [85.090587, 25.457387, 85.116224, 25.582846],
     carriageways: [],
   },
@@ -40,13 +40,6 @@ export const FALLBACK_CORRIDORS: CorridorIndexEntry[] = [
     name: 'Test Highway B (divided)',
     nameHi: 'टेस्ट हाईवे B',
     bbox: [85.10899, 25.523245, 85.127969, 25.579499],
-    carriageways: [],
-  },
-  {
-    id: 'zone-street',
-    name: 'Locality Road (Locality)',
-    nameHi: 'इलाका रोड (इलाका)',
-    bbox: [85.123177, 25.563616, 85.127969, 25.579498],
     carriageways: [],
   },
   {

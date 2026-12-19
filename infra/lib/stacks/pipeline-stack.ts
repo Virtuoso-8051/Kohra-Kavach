@@ -109,7 +109,7 @@ export class PipelineStack extends Stack {
         GHOST_FLEET_ROLE_ID: props.ghostFleetRoleId,
       },
     });
-    this.fusion.addToRolePolicy(new PolicyStatement({ sid: 'FusionState', actions: ['dynamodb:GetItem', 'dynamodb:PutItem'], resources: [tables.hazards.tableArn] }));
+    this.fusion.addToRolePolicy(new PolicyStatement({ sid: 'FusionState', actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:Query'], resources: [tables.hazards.tableArn] }));
     this.fusion.addToRolePolicy(new PolicyStatement({ sid: 'ReportAudit', actions: ['dynamodb:PutItem'], resources: [tables.reports.tableArn] }));
     this.fusion.addToRolePolicy(new PolicyStatement({ sid: 'RateLimit', actions: ['dynamodb:UpdateItem'], resources: [tables.rateLimit.tableArn] }));
     this.fusion.addToRolePolicy(retainedPublish('PublishHazardBands', ['haz']));

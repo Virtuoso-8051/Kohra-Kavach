@@ -4,6 +4,7 @@ import { DynamoDBDocumentClient, QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { ApiError, StateSnapshot } from '@kk/core/protocol';
 import { handler } from '../src/api/state.js';
 import { CORRIDORS } from '../src/lib/corridors.js';
+import { ACTIVE_ZONE_PK } from '../src/lib/zone-active.js';
 import { NOW, context, flowItem, fogBandItem, hazardItem, hazardState, httpEvent, parseBody } from './fixtures.js';
 
 const ddb = mockClient(DynamoDBDocumentClient);
@@ -33,10 +34,32 @@ describe('GET /v1/state', () => {
 
     const carriageways = CORRIDORS.reduce((n, c) => n + c.carriageways.length, 0);
     const calls = ddb.commandCalls(QueryCommand);
-    expect(calls).toHaveLength(carriageways * 2 + CORRIDORS.length);
+    // + 1: the nodal-zone active-street register (one Query), instead of one per zone street.
+    expect(calls).toHaveLength(carriageways * 2 + CORRIDORS.length + 1);
     for (const call of calls) {
       expect(call.args[0].input.KeyConditionExpression).toBe('pk = :pk');
     }
+  });
+
+  it('adds the hazard and flow partitions of active nodal-zone streets (expired entries ignored)', async () => {
+    const nowS = Math.floor(NOW / 1000);
+    ddb.on(QueryCommand, query('test-hazards', ACTIVE_ZONE_PK)).resolves({
+      Items: [
+        { pk: ACTIVE_ZONE_PK, sk: 'z1-s0001#fwd', corridor: 'z1-s0001', cw: 'fwd', lastMs: NOW - 1000, expiresAt: nowS + 3600 },
+        { pk: ACTIVE_ZONE_PK, sk: 'z1-s0002#rev', corridor: 'z1-s0002', cw: 'rev', lastMs: NOW - 9e6, expiresAt: nowS - 10 },
+      ],
+    });
+    ddb
+      .on(QueryCommand, query('test-hazards', 'z1-s0001#fwd'))
+      .resolves({ Items: [hazardItem(hazardState({ hazardId: 'hz-zone', corridor: 'z1-s0001', cw: 'fwd', band: 0, headChainageM: 200, tailChainageM: 120 }))] });
+    const res = await handler(httpEvent(), context);
+    expect(res.statusCode).toBe(200);
+    const pks = ddb.commandCalls(QueryCommand).map((c) => `${c.args[0].input.TableName} ${String(c.args[0].input.ExpressionAttributeValues?.[':pk'])}`);
+    expect(pks).toContain('test-hazards z1-s0001#fwd');
+    expect(pks).toContain('test-flow z1-s0001#fwd');
+    expect(pks.some((k) => k.includes('z1-s0002'))).toBe(false);
+    const body = StateSnapshot.parse(parseBody(res));
+    expect(body.hazardBands.flatMap((b) => b.hazards.map((h) => h.hazardId))).toContain('hz-zone');
   });
 
   it('assembles hazards, flow and fog from all tables and follows pagination', async () => {

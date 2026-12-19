@@ -12,7 +12,7 @@ export const REGION = process.env.KK_REGION ?? 'ap-south-1';
 export const PROFILE = process.env.AWS_PROFILE ?? 'andaaz';
 export const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
-export const STACKS = { data: 'KkData', realtime: 'KkRealtime', maps: 'KkMaps', web: 'KkWeb', api: 'KkApi', pipeline: 'KkPipeline' } as const;
+export const STACKS = { data: 'KkData', realtime: 'KkRealtime', maps: 'KkMaps', web: 'KkWeb', api: 'KkApi', pipeline: 'KkPipeline', incidents: 'KkIncidents' } as const;
 
 export function adminCredentials() {
   return fromIni({ profile: PROFILE });

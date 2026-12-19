@@ -8,7 +8,8 @@
  *       throttling, ResultWriter -> s3://assets/montecarlo/map/
  *    -> Aggregate (bootstrap CIs) -> s3://assets/results/{runId}.json, Runs row SUCCEEDED
  *   POST /v1/scenarios -> StartScenario -> Scenario (Standard):
- *       RunFleet (Ghost Fleet Lambda, <= 14 min, publishes tel/rep through the IoT Data Plane)
+ *       RunFleet (Ghost Fleet Lambda, <= 14 min, publishes tel/rep through the IoT Data Plane;
+ *       POST /v1/runs/{runId}/stop sets a flag on the Runs row that the fleet polls to end early)
  *    -> Report (fusion audit check, s3://assets/results/{runId}.json, Runs row SUCCEEDED)
  *   Any failure -> Runs row FAILED (direct DynamoDB task) -> lock released -> Fail.
  *   GET /v1/runs/{runId} (status, live Map Run progress), GET /v1/runs/{runId}/result (the only
@@ -88,6 +89,7 @@ export class WorkflowsStack extends Stack {
   readonly startScenario: KkFunction;
   readonly runStatus: KkFunction;
   readonly runResult: KkFunction;
+  readonly stopRun: KkFunction;
   readonly fleet: KkFunction;
   readonly simBatch: KkFunction;
   readonly monteCarlo: StateMachine;
@@ -140,8 +142,9 @@ export class WorkflowsStack extends Stack {
       description: 'Ghost Fleet: core/sim on real corridor geometry, publishes demo telemetry and reports (<= 14 min)',
       memorySize: 1024,
       timeout: Duration.minutes(15),
-      environment: { IOT_ENDPOINT: props.realtime.iotEndpoint },
+      environment: { IOT_ENDPOINT: props.realtime.iotEndpoint, RUNS_TABLE: runs.tableName },
     });
+    this.fleet.addToRolePolicy(new PolicyStatement({ sid: 'ReadStopFlag', actions: ['dynamodb:GetItem'], resources: [runs.tableArn] }));
     this.fleet.addToRolePolicy(
       new PolicyStatement({
         sid: 'PublishGhostTraffic',
@@ -330,6 +333,15 @@ export class WorkflowsStack extends Stack {
     );
     this.runStatus.addToRolePolicy(new PolicyStatement({ sid: 'ListMapRuns', actions: ['states:ListMapRuns'], resources: [executionsOf(this.monteCarlo)] }));
     this.runStatus.addToRolePolicy(new PolicyStatement({ sid: 'MapRunCounters', actions: ['states:DescribeMapRun'], resources: [mapRunsOf(this.monteCarlo)] }));
+
+    this.stopRun = new KkFunction(this, 'StopRun', {
+      entry: 'services/src/api/run-stop.ts',
+      serviceName: 'kk-api-run-stop',
+      description: 'POST /v1/runs/{runId}/stop: ask a running Ghost Fleet to stop (flag on the Runs row)',
+      timeout: Duration.seconds(10),
+      environment: { RUNS_TABLE: runs.tableName, ...demoKeyEnv },
+    });
+    this.stopRun.addToRolePolicy(new PolicyStatement({ sid: 'StopFlag', actions: ['dynamodb:GetItem', 'dynamodb:UpdateItem'], resources: [runs.tableArn] }));
 
     this.runResult = new KkFunction(this, 'RunResult', {
       entry: 'services/src/api/run-result.ts',

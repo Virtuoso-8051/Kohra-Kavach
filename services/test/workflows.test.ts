@@ -310,9 +310,9 @@ describe('Ghost Fleet', () => {
     const end = planFleet({ ...DEMO_SCENARIO, triggerChainageM: cw.lengthM - 10 }, corridor, cw);
     expect(end.offsetM + end.roadLengthM).toBeLessThanOrEqual(cw.lengthM + 1e-6);
     // a short corridor caps the density
-    const City = corridorById('test-highway-b')!;
-    const short = planFleet({ ...DEMO_SCENARIO, corridor: 'test-highway-b', cw: 'sb', vehicles: 600, triggerChainageM: 3000 }, City, City.carriageways[0]!);
-    expect(short.roadLengthM).toBeLessThanOrEqual(City.carriageways[0]!.lengthM);
+    const hwyB = corridorById('test-highway-b')!;
+    const short = planFleet({ ...DEMO_SCENARIO, corridor: 'test-highway-b', cw: 'sb', vehicles: 600, triggerChainageM: 3000 }, hwyB, hwyB.carriageways[0]!);
+    expect(short.roadLengthM).toBeLessThanOrEqual(hwyB.carriageways[0]!.lengthM);
     expect(short.densityVehPerKmPerLane).toBeLessThanOrEqual(60);
   });
 

@@ -1,8 +1,10 @@
-/** The two 3D panes with their labels, live counters and overlays. */
+/** The two sides: 3D view, synchronized strip map and live scoreboard each. */
 import { lazy, Suspense } from 'react';
 import { Badge } from '../../components/Badge';
 import { cn } from '../../lib/cn';
+import { AnimatedNumber } from './AnimatedNumber';
 import { type Counters } from './counters';
+import { Minimap } from './Minimap';
 import type { SideId, SideRecording } from './protocol';
 import type { Playback } from './playback';
 import type { CameraMode } from './scene/LabCanvas';
@@ -10,18 +12,27 @@ import { hasWebGL } from './webgl';
 
 const LabCanvas = lazy(() => import('./scene/LabCanvas'));
 
+/** Live numbers of one side at the playback time. */
+export interface SideStats {
+  readonly counters: Counters;
+  /** Vehicles whose phone has warned the driver so far. */
+  readonly warned: number;
+  /** Mean speed (km/h) at which drivers had the queue come into sight so far, or null. */
+  readonly arrivalKmh: number | null;
+}
+
 interface PaneProps {
   side: SideId;
   recording: SideRecording | null;
-  counters: Counters;
+  stats: SideStats;
   playback: Playback;
   visibilityM: number;
-  reveal: boolean;
+  seeThrough: boolean;
   cameraMode: CameraMode;
-  story: boolean;
   busy: boolean;
   adoptionPct: number;
   error: string | null;
+  reduceMotion: boolean;
 }
 
 const TITLE: Record<SideId, string> = {
@@ -29,29 +40,58 @@ const TITLE: Record<SideId, string> = {
   with: 'With Kohra Kavach',
 };
 
-function Counter({
+function Tile({
   label,
   value,
+  unit,
   testId,
   tone,
+  big,
+  reduceMotion,
 }: {
   label: string;
-  value: number;
+  /** null shows a dash (nothing measured yet). */
+  value: number | null;
+  unit?: string;
   testId: string;
-  tone: 'bad' | 'neutral';
+  tone: 'bad' | 'good' | 'neutral';
+  big?: boolean;
+  reduceMotion: boolean;
 }) {
   return (
-    <div className="min-w-0">
-      <div
-        data-testid={testId}
-        className={cn(
-          'tabular text-[26px] font-medium leading-none sm:text-[30px]',
-          tone === 'bad' && value > 0 ? 'text-critical-strong' : 'text-ink-900',
+    <div className="lab-tile min-w-0 px-2.5 py-2 sm:px-3" data-tone={tone}>
+      <div className="flex items-baseline gap-1">
+        {value === null ? (
+          <span
+            data-testid={testId}
+            data-value=""
+            className="tabular text-[24px] font-semibold leading-none text-ink-400"
+          >
+            –
+          </span>
+        ) : (
+          <AnimatedNumber
+            value={value}
+            reduceMotion={reduceMotion}
+            testId={testId}
+            className={cn(
+              'tabular font-semibold leading-none tracking-tight',
+              big ? 'text-[34px] sm:text-[40px]' : 'text-[24px] sm:text-[28px]',
+              tone === 'bad'
+                ? 'text-critical-strong'
+                : tone === 'good'
+                  ? 'text-[#0f766e]'
+                  : 'text-ink-900',
+            )}
+          />
         )}
-      >
-        {value}
+        {unit && (
+          <span className="text-[11px] font-medium text-ink-600 sm:text-[12px]">{unit}</span>
+        )}
       </div>
-      <div className="label-caps mt-1 truncate text-ink-600">{label}</div>
+      <div className="mt-1 text-[10.5px] font-semibold uppercase leading-tight tracking-[0.05em] text-ink-600 sm:text-[11.5px]">
+        {label}
+      </div>
     </div>
   );
 }
@@ -59,41 +99,44 @@ function Counter({
 function Pane({
   side,
   recording,
-  counters,
+  stats,
   playback,
   visibilityM,
-  reveal,
+  seeThrough,
   cameraMode,
-  story,
   busy,
   adoptionPct,
   error,
+  reduceMotion,
 }: PaneProps) {
   const webgl = hasWebGL();
   const isWith = side === 'with';
+  const c = stats.counters;
   return (
     <section
       aria-label={TITLE[side]}
       data-testid={`pane-${side}`}
-      className="relative isolate flex min-h-[340px] flex-col overflow-hidden glass rounded-[18px]"
+      className={cn(
+        'glass relative isolate flex min-w-0 flex-col overflow-hidden rounded-[22px]',
+        isWith && 'glass-glow',
+      )}
     >
-      <div className="relative min-h-0 flex-1">
+      <div className="relative h-[clamp(180px,32dvh,400px)] min-h-0 overflow-hidden rounded-t-[21px] max-md:h-[190px]">
         {recording && webgl ? (
           <Suspense fallback={<PaneNote text="Loading 3D view" />}>
             <LabCanvas
               recording={recording}
               playback={playback}
               visibilityM={visibilityM}
-              reveal={reveal}
+              seeThrough={seeThrough}
               cameraMode={cameraMode}
-              story={story}
               showWave={isWith && adoptionPct > 0}
               testId={`canvas-${side}`}
               label={`${TITLE[side]}: 3D traffic simulation in fog`}
             />
           </Suspense>
         ) : !webgl ? (
-          <PaneNote text="This browser cannot draw the 3D view (WebGL is unavailable). The counters still run." />
+          <PaneNote text="This browser cannot draw the 3D view (WebGL is unavailable). The strip map and the counters still run." />
         ) : error ? (
           <PaneNote text={`Simulation failed: ${error}`} />
         ) : (
@@ -107,17 +150,17 @@ function Pane({
             Re-running the simulation
           </div>
         )}
-        <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap items-center gap-2">
+        <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap items-center gap-2 pr-28">
           <h2
             className={cn(
-              'label-caps rounded-[2px] px-2.5 py-1.5 text-white',
-              isWith ? 'bg-brand-500' : 'bg-ink-900',
+              'rounded-full px-3.5 py-1.5 text-[13px] font-semibold tracking-[0.01em] text-white shadow-[0_6px_14px_-6px_rgb(11_15_20/0.6)]',
+              isWith ? 'bg-gradient-to-b from-[#2f8bff] to-[#0a63d8]' : 'bg-ink-900',
             )}
           >
             {TITLE[side]}
           </h2>
           {isWith && (
-            <span className="label-caps rounded-[2px] border border-brand-500/40 bg-white/85 px-2 py-1.5 text-brand-700">
+            <span className="rounded-full border border-brand-500/35 bg-white/85 px-3 py-1.5 text-[12.5px] font-semibold text-brand-700">
               {adoptionPct}% of vehicles run Kavach
             </span>
           )}
@@ -125,34 +168,64 @@ function Pane({
         <div className="pointer-events-none absolute right-3 top-3">
           <Badge kind="SIMULATED" className="bg-white/90" />
         </div>
+        <p
+          data-testid={`fog-note-${side}`}
+          className="pointer-events-none absolute bottom-2 left-3 rounded-full bg-white/80 px-2.5 py-1 text-[11.5px] font-semibold text-ink-800"
+        >
+          {seeThrough
+            ? `Fog thinned for you. Drivers see ${visibilityM} m (yellow strips).`
+            : `True fog: ${visibilityM} m visibility, as a driver sees it.`}
+        </p>
       </div>
+
+      <div className="border-t border-white/70 bg-white/45 px-3 pt-2">
+        {recording ? (
+          <Minimap
+            recording={recording}
+            playback={playback}
+            visibilityM={visibilityM}
+            showWave={isWith && adoptionPct > 0}
+            testId={`map-${side}`}
+            label={`${TITLE[side]}: top-down strip map of the road behind the stopped truck`}
+          />
+        ) : (
+          <div className="h-[84px]" />
+        )}
+      </div>
+
       <dl
-        aria-label={`${TITLE[side]} counters`}
-        className="grid grid-cols-4 gap-3 border-t border-white/70 bg-white/60 px-4 py-3"
+        aria-label={`${TITLE[side]} scoreboard`}
+        className="grid grid-cols-[1.2fr_1fr_1fr_1.15fr] gap-1.5 bg-white/45 px-2.5 pb-2.5 pt-1.5 sm:gap-2 sm:px-3 sm:pb-3"
       >
-        <Counter
+        <Tile
+          big
           label="Collisions"
-          value={counters.collisions}
+          value={c.collisions}
           testId={`${side}-collisions`}
-          tone="bad"
+          tone={c.collisions > 0 ? 'bad' : 'neutral'}
+          reduceMotion={reduceMotion}
         />
-        <Counter
-          label="Vehicles involved"
-          value={counters.vehiclesInvolved}
+        <Tile
+          label="Vehicles hit"
+          value={c.vehiclesInvolved}
           testId={`${side}-involved`}
-          tone="bad"
+          tone={c.vehiclesInvolved > 0 ? 'bad' : 'neutral'}
+          reduceMotion={reduceMotion}
         />
-        <Counter
-          label="Longest chain"
-          value={counters.longestChain}
-          testId={`${side}-chain`}
-          tone="bad"
+        <Tile
+          label={isWith ? 'Warned' : 'Warned (none)'}
+          value={stats.warned}
+          testId={`${side}-warned`}
+          tone={stats.warned > 0 ? 'good' : 'neutral'}
+          reduceMotion={reduceMotion}
         />
-        <Counter
-          label="High-energy"
-          value={counters.highEnergy}
-          testId={`${side}-high`}
-          tone="bad"
+        <Tile
+          label="Arrival speed"
+          value={stats.arrivalKmh === null ? null : Math.round(stats.arrivalKmh)}
+          unit="km/h"
+          testId={`${side}-arrival`}
+          tone="neutral"
+          reduceMotion={reduceMotion}
         />
       </dl>
     </section>
@@ -170,42 +243,46 @@ function PaneNote({ text }: { text: string }) {
 export function SplitScreen({
   without,
   withKavach,
-  cWithout,
-  cWith,
+  sWithout,
+  sWith,
   playback,
   visibilityM,
-  reveal,
+  seeThrough,
   cameraMode,
-  story,
   busy,
   adoptionPct,
   error,
+  reduceMotion,
   className,
 }: {
   without: SideRecording | null;
   withKavach: SideRecording | null;
-  cWithout: Counters;
-  cWith: Counters;
+  sWithout: SideStats;
+  sWith: SideStats;
   playback: Playback;
   visibilityM: number;
-  reveal: boolean;
+  seeThrough: boolean;
   cameraMode: CameraMode;
-  story: boolean;
   busy: boolean;
   adoptionPct: number;
   error: string | null;
+  reduceMotion: boolean;
   className?: string;
 }) {
-  const common = { playback, visibilityM, reveal, cameraMode, story, busy, adoptionPct, error };
+  const common = {
+    playback,
+    visibilityM,
+    seeThrough,
+    cameraMode,
+    busy,
+    adoptionPct,
+    error,
+    reduceMotion,
+  };
   return (
-    <div
-      className={cn(
-        'grid gap-3 lg:grid-cols-2 max-lg:grid-rows-[380px_380px]',
-        className ?? 'h-[clamp(400px,56dvh,620px)] max-lg:h-auto',
-      )}
-    >
-      <Pane side="without" recording={without} counters={cWithout} {...common} />
-      <Pane side="with" recording={withKavach} counters={cWith} {...common} />
+    <div className={cn('grid gap-3 lg:grid-cols-2', className)}>
+      <Pane side="without" recording={without} stats={sWithout} {...common} />
+      <Pane side="with" recording={withKavach} stats={sWith} {...common} />
     </div>
   );
 }

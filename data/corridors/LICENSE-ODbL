@@ -1,4 +1,5 @@
-The corridor data files in this directory (*.json) are a derived database of OpenStreetMap data.
+The corridor data files in this directory (*.json) and the nodal-zone files in ../zones are a derived
+database of OpenStreetMap data.
 
 Map data © OpenStreetMap contributors.
 

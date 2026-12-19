@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CarriagewayId, CorridorId, TimeResponse, parseTopic, topics } from '@kk/core/protocol';
 import { handler as timeHandler } from '../src/api/time.js';
 import { handler as corridorsHandler } from '../src/api/corridors.js';
-import { CORRIDORS, CORRIDOR_GEOMETRY, CorridorList, corridorById, loadCorridorDir } from '../src/lib/corridors.js';
+import { CORRIDORS, CORRIDOR_GEOMETRY, CorridorList, ZONES, carriagewayPairs, corridorById, isZoneStreet, loadCorridorDir } from '../src/lib/corridors.js';
+import { loadCorridor } from '@kk/core/geo';
 import { NOW, context, httpEvent, parseBody } from './fixtures.js';
 
 afterEach(() => {
@@ -54,7 +55,26 @@ describe('corridor catalogue', () => {
 
   it('contains every committed data/corridors/*.json file, none hard-coded', () => {
     expect(CORRIDOR_GEOMETRY.map((c) => `${c.id}.json`).sort()).toEqual([...repoFiles].sort());
-    for (const id of ['yamuna-exp', 'test-highway-b', 'zone-street']) expect(corridorById(id)?.id).toBe(id);
+    for (const id of ['yamuna-exp', 'test-highway-a', 'test-highway-b']) expect(corridorById(id)?.id).toBe(id);
+  });
+
+  it('serves nodal-zone streets lazily, outside the swept catalogue', () => {
+    const zone = ZONES.find((z) => z.id === 'nodal-zone-1')!;
+    expect(zone.corridorIds).toEqual(expect.arrayContaining(['test-highway-a', 'test-highway-b', 'z1-s0001']));
+    expect(zone.corridorIds.length).toBeGreaterThan(200);
+    // Not in the catalogue: no per-street fog run, tick sweep or state query.
+    expect(CORRIDORS.some((c) => c.id.startsWith('z1-'))).toBe(false);
+    expect(carriagewayPairs().some((p) => p.corridor.startsWith('z1-'))).toBe(false);
+    expect(isZoneStreet('z1-s0001')).toBe(true);
+    expect(isZoneStreet('test-highway-b')).toBe(false);
+    expect(isZoneStreet('z1-s9999')).toBe(false);
+    const street = corridorById('z1-s0001')!;
+    expect(street.id).toBe('z1-s0001');
+    expect(street.carriageways.length).toBeGreaterThanOrEqual(1);
+    expect(loadCorridor(street).id).toBe('z1-s0001');
+    expect(corridorById('z1-s9999')).toBeUndefined();
+    // Every listed street resolves.
+    for (const id of zone.corridorIds) expect(corridorById(id)?.id).toBe(id);
   });
 
   it('loads only *.json files from a directory and names a bad file', () => {

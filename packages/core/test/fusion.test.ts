@@ -367,7 +367,7 @@ describe('fusion: clearing and status transitions', () => {
   });
 });
 
-describe('fusion: field-test regressions (18 Dec, two phones walking Highway A)', () => {
+describe('fusion: field-test regressions (18 Dec, two phones walking a test highway)', () => {
   const see = (sid: string, chainageM: number, speedMps: number, tMs: number): FusionObservation => ({
     type: 'sighting', sid, corridor: 'yamuna-exp', cw: 'sb', chainageM, lat: 27.5, lon: 77.6, speedMps, tMs,
   });

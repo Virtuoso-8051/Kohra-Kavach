@@ -9,12 +9,15 @@
  * function's role (broker-asserted principal()), so the fleet is exempt from the per-phone rate
  * limit while a guest claiming 'ghost' is rejected.
  * Publish failures are counted, never thrown: a lost message must not end the demo.
+ * Stop: POST /v1/runs/{runId}/stop sets `stopRequested` on the Runs row; the fleet reads it every
+ * STOP_POLL_S seconds and ends the run cleanly (no more telemetry), then the Report step finishes it.
  */
 import { PublishCommand } from '@aws-sdk/client-iot-data-plane';
-import { createSimulation } from '@kk/core/sim';
+import { GetCommand } from '@aws-sdk/lib-dynamodb';
 import type { Context } from 'aws-lambda';
+import { ddb } from '../lib/aws.js';
 import { corridorById } from '../lib/corridors.js';
-import { FleetHistory, planFleet, sidPrefixOf, telemetryBatches, toHazardReport } from '../lib/ghost-fleet.js';
+import { FleetHistory, FleetSim, planFleet, sidPrefixOf, telemetryBatches, toHazardReport } from '../lib/ghost-fleet.js';
 import type { Published } from '../lib/ghost-fleet.js';
 import { iotData, sleep } from '../lib/iot.js';
 import { logger } from '../lib/log.js';
@@ -29,8 +32,23 @@ export const EVENT_ID_SAMPLE = 100;
 
 const encoder = new TextEncoder();
 
+/** How often (simulated seconds) the fleet checks the Runs row for a stop request. */
+export const STOP_POLL_S = 2;
+
 /** Wall-clock pacing (one simulated second per second); tests replace `sleep` to run instantly. */
 export const pacing = { sleep };
+
+/** True when the run's row asks the fleet to stop. Errors count as "keep going" (logged). */
+export async function stopRequested(table: string | undefined, runId: string): Promise<boolean> {
+  if (!table) return false;
+  try {
+    const res = await ddb.send(new GetCommand({ TableName: table, Key: { pk: runId }, ProjectionExpression: 'stopRequested', ConsistentRead: true }));
+    return res.Item?.stopRequested === true;
+  } catch (err) {
+    logger.warn('stop check failed; continuing', { runId, error: err instanceof Error ? err.name : String(err) });
+    return false;
+  }
+}
 
 export interface FleetSummary {
   runId: string;
@@ -41,6 +59,8 @@ export interface FleetSummary {
   window: { offsetM: number; roadLengthM: number; densityVehPerKmPerLane: number; triggerChainageM: number };
   simulatedS: number;
   stoppedEarly: boolean;
+  /** Ended by POST /v1/runs/{runId}/stop. */
+  stoppedByUser: boolean;
   telemetryMessages: number;
   reportsPublished: number;
   reportsDropped: number;
@@ -81,13 +101,14 @@ export async function handler(event: unknown, context?: Context): Promise<FleetS
   if (!corridor || !carriageway) throw new Error(`unknown corridor/carriageway ${request.corridor}/${request.cw}`);
 
   const plan = planFleet(request, corridor, carriageway);
-  const sim = createSimulation(plan.config);
+  const sim = new FleetSim(plan);
   const sidPrefix = sidPrefixOf(runId);
-  const history = new FleetHistory(sim.vehicles.length);
-  const stepsPerS = Math.max(1, Math.round(1 / sim.params.dtS));
+  const history = new FleetHistory(sim.vehicleCount);
+  const stepsPerS = Math.max(1, Math.round(1 / sim.dtS));
+  const runsTable = process.env.RUNS_TABLE;
+  let stoppedByUser = false;
   const seqBySid = new Map<number, number>();
   const eventIds: string[] = [];
-  let reportIdx = 0;
   let telemetryMessages = 0;
   let reportsPublished = 0;
   let reportsDropped = 0;
@@ -100,7 +121,7 @@ export async function handler(event: unknown, context?: Context): Promise<FleetS
     runId,
     corridor: plan.corridor,
     cw: plan.cw,
-    vehicles: sim.vehicles.length,
+    vehicles: sim.vehicleCount,
     lanes: plan.lanes,
     offsetM: plan.offsetM,
     roadLengthM: plan.roadLengthM,
@@ -115,14 +136,17 @@ export async function handler(event: unknown, context?: Context): Promise<FleetS
       logger.warn('ghost fleet stopping early: Lambda time almost up', { runId, second });
       break;
     }
+    if (second % STOP_POLL_S === 0 && (await stopRequested(runsTable, runId))) {
+      stoppedByUser = true;
+      logger.info('ghost fleet stopped on request', { runId, second });
+      break;
+    }
     sim.step(stepsPerS);
     second++;
     const nowMs = Date.now();
     const snap = sim.snapshot();
 
-    const log = sim.reportLog();
-    const fresh = log.slice(reportIdx);
-    reportIdx = log.length;
+    const fresh = sim.newReports();
     const reports: Array<Published<unknown>> = [];
     for (const ev of fresh) {
       if (reports.length >= MAX_REPORTS_PER_S) {
@@ -157,7 +181,7 @@ export async function handler(event: unknown, context?: Context): Promise<FleetS
     runId,
     corridor: plan.corridor,
     cw: plan.cw,
-    vehicles: sim.vehicles.length,
+    vehicles: sim.vehicleCount,
     lanes: plan.lanes,
     window: {
       offsetM: Math.round(plan.offsetM),
@@ -167,6 +191,7 @@ export async function handler(event: unknown, context?: Context): Promise<FleetS
     },
     simulatedS: second,
     stoppedEarly,
+    stoppedByUser,
     telemetryMessages,
     reportsPublished,
     reportsDropped,

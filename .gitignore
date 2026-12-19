@@ -42,3 +42,5 @@ apps/web/test/fieldReplay.test.ts
 *.ndjson
 *.gpx
 samples/
+
+infra/private/

@@ -32,6 +32,10 @@ export interface VehicleTrack {
   /** Time over which `from` is blended into `to` (about one sample period). */
   intervalMs: number;
   speedMps: number;
+  /** Speed of the previous sample (braking = speed dropping). */
+  prevSpeedMps: number;
+  /** Longitudinal acceleration reported with the sample (0 when unknown). */
+  accelMps2: number;
   chainageM: number;
   src: 'phone' | 'ghost' | 'telematics' | 'ops';
   demo: boolean;
@@ -47,6 +51,7 @@ export interface VehicleSample {
   lat: number;
   lon: number;
   speedMps: number;
+  accelMps2?: number | undefined;
   /** Heading if known (phones); otherwise derived from movement or the road direction. */
   headingDeg?: number | undefined;
   /** Road bearing at the chainage, used when neither heading nor movement is available. */
@@ -129,6 +134,8 @@ export function ingestSample(
       recvMs: nowMs,
       intervalMs: 1000,
       speedMps: s.speedMps,
+      prevSpeedMps: s.speedMps,
+      accelMps2: s.accelMps2 ?? 0,
       chainageM: s.chainageM,
       src: s.src,
       demo: s.demo,
@@ -147,6 +154,8 @@ export function ingestSample(
     recvMs: nowMs,
     intervalMs: clamp(nowMs - prev.recvMs, MIN_INTERVAL_MS, MAX_INTERVAL_MS),
     speedMps: s.speedMps,
+    prevSpeedMps: prev.speedMps,
+    accelMps2: s.accelMps2 ?? 0,
     chainageM: s.chainageM,
     src: s.src,
     demo: s.demo,
@@ -492,6 +501,12 @@ export interface RenderVehicle {
   vclass: VehicleKind;
   crashed: boolean;
   demo: boolean;
+  corridor: string;
+  cw: string;
+  chainageM: number;
+  /** Speed of the previous sample and reported acceleration (braking detection). */
+  prevSpeedMps: number;
+  accelMps2: number;
 }
 
 export function renderVehicleOf(t: VehicleTrack, nowMs: number): RenderVehicle {
@@ -506,6 +521,11 @@ export function renderVehicleOf(t: VehicleTrack, nowMs: number): RenderVehicle {
     vclass: t.vclass,
     crashed: t.crashed,
     demo: t.demo,
+    corridor: t.corridor,
+    cw: t.cw,
+    chainageM: t.chainageM,
+    prevSpeedMps: t.prevSpeedMps,
+    accelMps2: t.accelMps2,
   };
 }
 
@@ -662,4 +682,120 @@ export function queueView(
   const back = pointAt(Math.max(0, tailM - 120));
   const zoom = clamp(17.6 - Math.log2(lengthM / 90), 14.6, 17.6);
   return { center: [mid.lon, mid.lat], bearing: back.bearingDeg, zoom, pitch: 62 };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Live dots: state of each protected vehicle
+// ---------------------------------------------------------------------------------------------
+
+export type DotState = 'moving' | 'braking' | 'stopped' | 'warned';
+
+/** Below this speed a vehicle counts as stopped (same as the detector stop threshold). */
+export const DOT_STOPPED_MPS = 1;
+/** Deceleration (reported, or from the speed drop between samples) that counts as braking. */
+export const DOT_BRAKING_MPS2 = 1.5;
+/** How far upstream of a hazard tail approaching vehicles are being warned (the warning wave reach). */
+export const WARN_REACH_M = 3000;
+
+export interface HazardSpan {
+  hazardId: string;
+  corridor: string;
+  cw: string;
+  tailChainageM: number;
+  reporterSids?: readonly string[] | undefined;
+}
+
+/** Vehicles currently warned: approaching an active hazard within WARN_REACH_M, or one of its reporters. */
+export function warnedSids(
+  vehicles: ReadonlyArray<Pick<RenderVehicle, 'sid' | 'corridor' | 'cw' | 'chainageM'>>,
+  hazards: readonly HazardSpan[],
+  reachM = WARN_REACH_M,
+): Set<string> {
+  const out = new Set<string>();
+  if (hazards.length === 0) return out;
+  for (const h of hazards) for (const sid of h.reporterSids ?? []) out.add(sid);
+  for (const v of vehicles) {
+    for (const h of hazards) {
+      if (v.corridor !== h.corridor || v.cw !== h.cw) continue;
+      const d = h.tailChainageM - v.chainageM;
+      if (d >= 0 && d <= reachM) {
+        out.add(v.sid);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** Stopped beats braking beats warned beats moving (the most urgent state is shown). */
+export function dotState(
+  v: Pick<RenderVehicle, 'sid' | 'speedMps' | 'prevSpeedMps' | 'accelMps2' | 'crashed'>,
+  warned: ReadonlySet<string>,
+): DotState {
+  if (v.crashed || v.speedMps < DOT_STOPPED_MPS) return 'stopped';
+  const drop = v.prevSpeedMps - v.speedMps;
+  if (v.accelMps2 <= -DOT_BRAKING_MPS2 || drop >= DOT_BRAKING_MPS2) return 'braking';
+  if (warned.has(v.sid)) return 'warned';
+  return 'moving';
+}
+
+export const DOT_COLORS: Record<DotState, [number, number, number]> = {
+  moving: [22, 163, 74],
+  warned: [245, 158, 11],
+  braking: [234, 88, 12],
+  stopped: [220, 38, 38],
+};
+
+/** A virtual (Ghost Fleet) vehicle: drawn hollow, never presented as a real phone. */
+export function isVirtual(v: Pick<RenderVehicle, 'src' | 'demo'>): boolean {
+  return v.src === 'ghost' || v.demo;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Camera: fit a bbox or a stretch of road
+// ---------------------------------------------------------------------------------------------
+
+/** Tilted camera over a bbox, zoomed so it fills the viewport (pitch foreshortens the depth). */
+export function bboxView(
+  bbox: readonly [number, number, number, number],
+  viewportW: number,
+  viewportH: number,
+  pitch = 50,
+  bearing = 0,
+): CameraView {
+  const [w, s, e, n] = bbox;
+  const lat = (s + n) / 2;
+  const spanX = (e - w) * M_PER_DEG_LAT * Math.cos((lat * Math.PI) / 180);
+  const spanY = (n - s) * M_PER_DEG_LAT;
+  const zx = zoomForSpan(Math.max(200, spanX), viewportW * 0.9, lat);
+  const zy = zoomForSpan(Math.max(200, spanY), viewportH * 0.75, lat);
+  return { center: [(w + e) / 2, lat], zoom: clamp(Math.min(zx, zy), 9, 17.5), bearing, pitch };
+}
+
+/**
+ * Camera over a stretch of road (e.g. the Ghost Fleet window): centred on it, looking along the
+ * direction of travel, zoomed so the stretch fits.
+ */
+export function stretchView(
+  pointAt: (m: number) => { lat: number; lon: number; bearingDeg: number },
+  fromM: number,
+  toM: number,
+  viewportPx: number,
+  pitch = 58,
+): CameraView {
+  const a = Math.min(fromM, toM);
+  const b = Math.max(fromM, toM);
+  const mid = pointAt((a + b) / 2);
+  const p0 = pointAt(a);
+  const p1 = pointAt(b);
+  const bearing = initialBearingDeg(p0.lat, p0.lon, p1.lat, p1.lon);
+  const span = Math.max(400, b - a);
+  const zoom = clamp(zoomForSpan(span, viewportPx * 1.05, mid.lat), 9, 17);
+  return { center: [mid.lon, mid.lat], zoom, bearing, pitch };
+}
+
+/** Chainage range covering most of a fleet (5th..95th percentile), padded; null if too few. */
+export function fleetRange(chainages: readonly number[], padM = 250): [number, number] | null {
+  if (chainages.length < 5) return null;
+  return [Math.max(0, percentile(chainages, 0.05) - padM), percentile(chainages, 0.95) + padM];
 }

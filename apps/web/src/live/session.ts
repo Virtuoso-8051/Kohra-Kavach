@@ -8,8 +8,12 @@ import { create } from 'zustand';
 import { bus } from '../lib/events/bus';
 import {
   fetchCorridor,
+  fogCorridorOf,
   loadCorridorIndex,
-  resolveStartCorridorId,
+  loadZoneIndex,
+  roadCandidates,
+  startCorridorId,
+  zoneOfCorridor,
   type CorridorIndexEntry,
 } from '../lib/corridors';
 import { realtime } from '../lib/realtime';
@@ -32,6 +36,8 @@ import type { LiveSettings } from './settings';
 import { LoopbackBroker, LoopbackTransport, mqttTransport, type LiveTransport } from './transport';
 
 export const TICK_MS = 250;
+/** Automatic road choice: how often the road under the vehicle is checked (streets are short). */
+export const AUTO_ROAD_CHECK_MS = 1000;
 
 /**
  * Recording role. The pipeline is symmetric (every phone reports its own stops and is warned about
@@ -177,14 +183,15 @@ export async function openPreflight(
   await sensors;
 }
 
-/** Load the corridor the settings point to (auto: nearest to the latest fix). */
+/** Load the corridor the settings point to (auto or a zone: the road under the latest fix). */
 export async function selectCorridor(
   settings: Pick<LiveSettings, 'corridor'>,
 ): Promise<Corridor | null> {
   const index = useLiveStore.getState().index ?? (await loadCorridorIndex().catch(() => null));
   if (!index) return null;
   const fix = useSensorStore.getState().gps.last;
-  const id = await resolveStartCorridorId(settings.corridor, index, fix);
+  // Automatic / a nodal zone: the road under the fix among every candidate (one request per zone).
+  const id = await startCorridorId(settings.corridor, fix);
   const current = useLiveStore.getState().corridor;
   if (current?.id === id) return current;
   try {
@@ -292,8 +299,11 @@ export async function startLive(
   const attach = (c: Corridor, override: string | null) => {
     pipeline?.dispose();
     traffic?.dispose();
+    // A nodal-zone street has no fog estimate of its own: it uses its zone's fog corridor.
+    const fogFrom = fogCorridorOf(c.id);
     pipeline = new LivePipeline({
       corridor: c,
+      ...(fogFrom !== c.id ? { fogCorridor: fogFrom } : {}),
       mode: settings.mode,
       role: SESSION_ROLE,
       sid,
@@ -309,8 +319,13 @@ export async function startLive(
   };
   attach(corridor, cwOverride);
   attachCorridor = (c) => {
-    // A new road also gets a new random trip id: positions on two roads are never linked.
-    sid = randomId('s-');
+    // A new road also gets a new random trip id: positions on two roads are never linked. Within one
+    // nodal zone (street to street) the trip id is kept, so the nodal officer's Control Room follows
+    // one vehicle instead of a new dot at every junction.
+    const before = useLiveStore.getState().corridor?.id ?? null;
+    const zoneBefore = before ? zoneOfCorridor(before) : null;
+    const zoneAfter = zoneOfCorridor(c.id);
+    if (!zoneBefore || zoneBefore !== zoneAfter) sid = randomId('s-');
     attach(c, null);
     useTrafficStore.setState({ vehicles: [], bands: [] });
     useLiveStore.setState((s) => ({
@@ -344,24 +359,24 @@ export async function startLive(
       rttMs: Math.round(est.rttMs),
     });
 
-  // Automatic road: every mapped corridor is a candidate; the session follows the vehicle.
-  const autoRoad = settings.corridor === 'auto';
+  // Automatic road or a nodal zone: every corridor of the choice is a candidate (a zone is one
+  // request); the session follows the vehicle from road to road, street to street.
+  const zones = await loadZoneIndex().catch(() => []);
+  const autoRoad = settings.corridor === 'auto' || zones.some((z) => z.id === settings.corridor);
   const switcher = new CorridorSwitcher();
   let candidates: Corridor[] = [corridor];
   let lastCheckMs = 0;
   if (autoRoad) {
-    const index = useLiveStore.getState().index;
-    if (index)
-      void Promise.all(index.map((e) => fetchCorridor(e.id).catch(() => null))).then((all) => {
-        candidates = all.filter((c): c is Corridor => c !== null);
-      });
+    void roadCandidates(settings.corridor).then((all) => {
+      if (all.length > 0) candidates = all;
+    });
   }
 
   offs = [
     sensorHub.onGps((fix) => {
       bus.emit(fix);
       pipeline?.onGps(fix);
-      if (!autoRoad || fix.tMs - lastCheckMs < 2000) return;
+      if (!autoRoad || fix.tMs - lastCheckMs < AUTO_ROAD_CHECK_MS) return;
       lastCheckMs = fix.tMs;
       const next = switcher.update(candidates, useLiveStore.getState().corridor?.id ?? null, fix);
       if (next) attachCorridor?.(next);

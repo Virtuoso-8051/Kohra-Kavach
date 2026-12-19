@@ -1,8 +1,10 @@
 /**
- * MapLibre map (satellite or light), tilted along the corridor, with extruded 3D buildings from the
- * style and the deck.gl overlay (MapboxOverlay, interleaved) drawn by one animation loop. The loop
- * reads live data straight from the stores (no React renders per frame), drives the follow camera
- * and the replay clock, and tears everything down on unmount (also under StrictMode double mounts).
+ * MapLibre map (light or satellite), tilted in 3D, with extruded buildings from the style and the
+ * deck.gl overlay (MapboxOverlay, interleaved) drawn by one animation loop. The loop reads live data
+ * straight from the stores (no React renders per frame), drives the camera (vehicle chase,
+ * auto-follow of new hazards, the Ghost Fleet focus) and tears everything down on unmount.
+ *
+ * Two views: the nodal zone (outline + every street) and the Yamuna Expressway (Ghost Fleet road).
  */
 import { MapboxOverlay } from '@deck.gl/mapbox';
 import { carriagewayOf, destinationPoint, pointAtChainage } from '@kk/core/geo';
@@ -21,20 +23,24 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { useEffect, useRef } from 'react';
 import { usePrefersReducedMotion } from '../../lib/hooks';
 import {
-  corridorView,
+  bboxView,
   expandBbox,
+  fleetRange,
+  isVirtual,
   lerpAngleDeg,
   queueView,
   renderVehicleOf,
   smoothingK,
+  stretchView,
+  warnedSids,
   type CameraView,
-  type Wave,
   type RenderVehicle,
 } from './geometry';
-import { history, HISTORY_STEP_MS } from './history';
-import { buildLayers } from './layers';
-import { activeHazards, useControlStore, type CameraRequest } from './store';
-import { vehicleBook } from './vehicles';
+import { GHOST_CORRIDOR, GHOST_CW, GHOST_WINDOW_M } from './ghostFleet';
+import { buildLayers, type ZoneOverlay } from './layers';
+import { activeHazards, useControlStore, type CameraRequest, type ViewId } from './store';
+import { corridorOf, vehicleBook } from './vehicles';
+import { inZone, type Zone } from './zone';
 
 /**
  * MapLibre 6 loads its worker through `new URL(..., import.meta.url)`, which Vite does not follow
@@ -42,68 +48,100 @@ import { vehicleBook } from './vehicles';
  */
 setWorkerUrl(workerUrl);
 
-/** Tiles outside corridor bbox + this margin are never requested. */
-export const BOUNDS_MARGIN_M = 3500;
-const FOLLOW_CHECK_MS = 2500;
+/** Tiles outside the view's bbox + this margin are never requested. */
+export const BOUNDS_MARGIN_M = 4000;
 const PRUNE_MS = 2000;
 const FLOW_MAX_AGE_MS = 10 * 60_000;
 const BUILDINGS_LAYER = 'kk-buildings-3d';
+/** Ghost Fleet focus: fit the camera to the fleet once this many virtual vehicles are on the map. */
+const FLEET_FOCUS_MIN = 20;
 /** Chase camera: how far ahead of the vehicle the view is centred, pitch and zoom. */
 const CHASE = { aheadM: 45, pitch: 66, zoom: 17.4, tauS: 0.45, lostGraceMs: 4000 } as const;
 
 interface Props {
-  corridor: Corridor;
+  zone: Zone | null;
+  yamuna: Corridor | null;
+  zoneLabel: string;
   /** Style descriptor URL, or an inline style object (blank style for offline tests). */
   styleUrl: string | StyleSpecification;
   onMapError(message: string | null): void;
 }
 
-export function viewForCorridor(corridor: Corridor, viewportPx: number): CameraView {
-  const cw = corridor.carriageways[0]!;
-  return corridorView(cw, cw.lengthM, (m) => pointAtChainage(cw, m), viewportPx);
+interface ViewGeo {
+  id: ViewId;
+  bbox: [number, number, number, number];
+  camera(w: number, h: number): CameraView;
 }
 
-function boundsFor(corridor: Corridor): LngLatBoundsLike {
-  const [w, s, e, n] = expandBbox(corridor.bbox, BOUNDS_MARGIN_M);
+function viewGeo(view: ViewId, zone: Zone | null, yamuna: Corridor | null): ViewGeo | null {
+  if (view === 'zone' && zone) {
+    return { id: 'zone', bbox: zone.bbox, camera: (w, h) => bboxView(zone.bbox, w, h, 52, -14) };
+  }
+  if (view === 'yamuna' && yamuna) {
+    const cw = carriagewayOf(yamuna, GHOST_CW) ?? yamuna.carriageways[0]!;
+    return {
+      id: 'yamuna',
+      bbox: yamuna.bbox,
+      camera: (_w, h) =>
+        stretchView(
+          (m) => pointAtChainage(cw, m),
+          GHOST_WINDOW_M[0] - 1500,
+          GHOST_WINDOW_M[1] + 1000,
+          h,
+        ),
+    };
+  }
+  return null;
+}
+
+function boundsFor(bbox: [number, number, number, number]): LngLatBoundsLike {
+  const [w, s, e, n] = expandBbox(bbox, BOUNDS_MARGIN_M);
   return [
     [w, s],
     [e, n],
   ];
 }
 
-export function ControlMap({ corridor, styleUrl, onMapError }: Props) {
+export function ControlMap({ zone, yamuna, zoneLabel, styleUrl, onMapError }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
-  const corridorRef = useRef(corridor);
+  const geo = useRef({ zone, yamuna, zoneLabel });
   const styleRef = useRef(styleUrl);
   const reduceMotion = usePrefersReducedMotion();
   const reduceRef = useRef(reduceMotion);
   const cb = useRef({ onMapError });
-  const pending = useRef<CameraRequest | null>(null);
+  const shownView = useRef<ViewId | null>(null);
 
   useEffect(() => {
     reduceRef.current = reduceMotion;
     cb.current = { onMapError };
     styleRef.current = styleUrl;
+    geo.current = { zone, yamuna, zoneLabel };
   });
 
   // Create the map once; everything else is driven by the stores and by the effects below.
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const startCorridor = corridorRef.current;
-    const view = viewForCorridor(startCorridor, host.clientHeight || 700);
+    const store = useControlStore;
+    const startView =
+      viewGeo(store.getState().view, geo.current.zone, geo.current.yamuna) ??
+      viewGeo('zone', geo.current.zone, geo.current.yamuna) ??
+      viewGeo('yamuna', geo.current.zone, geo.current.yamuna);
+    if (!startView) return;
+    shownView.current = startView.id;
+    const cam = startView.camera(host.clientWidth || 1000, host.clientHeight || 700);
     let map: MapLibreMap;
     try {
       map = new MapLibreMap({
         container: host,
         style: styleRef.current,
-        center: view.center,
-        zoom: view.zoom,
-        bearing: view.bearing,
-        pitch: view.pitch,
+        center: cam.center,
+        zoom: cam.zoom,
+        bearing: cam.bearing,
+        pitch: cam.pitch,
         maxPitch: 75,
-        maxBounds: boundsFor(startCorridor),
+        maxBounds: boundsFor(startView.bbox),
         attributionControl: false,
         pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
         canvasContextAttributes: { antialias: true },
@@ -123,38 +161,40 @@ export function ControlMap({ corridor, styleUrl, onMapError }: Props) {
     }
     map.addControl(
       new AttributionControl({
-        compact: false,
+        compact: true,
         customAttribution: ['Road geometry © OpenStreetMap contributors (ODbL)'],
       }),
       'bottom-right',
     );
     map.addControl(new NavigationControl({ visualizePitch: true }), 'top-right');
-    map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left');
+    map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-right');
 
-    const store = useControlStore;
     const overlay = new MapboxOverlay({
       interleaved: true,
       layers: [],
       onClick: (info) => {
-        const obj = info.object as { sid?: string; hazardId?: string } | null | undefined;
+        const obj = info.object as
+          { sid?: string; v?: { sid: string }; hazardId?: string } | null | undefined;
         if (!obj) return;
-        if (info.layer?.id === 'vehicles' && obj.sid) store.getState().selectVehicle(obj.sid);
+        const sid =
+          info.layer?.id === 'veh-dot'
+            ? obj.v?.sid
+            : info.layer?.id === 'vehicles'
+              ? obj.sid
+              : undefined;
+        if (sid) store.getState().selectVehicle(sid);
         else if (info.layer?.id === 'hazard-core' && obj.hazardId) {
-          const h = obj as unknown as {
-            hazardId: string;
-            corridor: string;
-            cw: string;
-            tailChainageM: number;
-            headChainageM: number;
-          };
+          const h = obj as unknown as HazardState;
           store.getState().selectHazard(h.hazardId);
-          store.getState().requestCamera({
-            kind: 'queue',
-            corridor: h.corridor,
-            cw: h.cw,
-            tailM: h.tailChainageM,
-            headM: h.headChainageM,
-          });
+          store
+            .getState()
+            .requestCamera({
+              kind: 'queue',
+              corridor: h.corridor,
+              cw: h.cw,
+              tailM: h.tailChainageM,
+              headM: h.headChainageM,
+            });
         }
       },
       onHover: (info) => {
@@ -165,7 +205,6 @@ export function ControlMap({ corridor, styleUrl, onMapError }: Props) {
 
     let beforeId: string | undefined;
     const onStyleData = () => {
-      // isStyleLoaded() is false whenever tiles are in flight, so don't gate on it.
       try {
         const layers = map.getStyle().layers;
         beforeId = layers.find((l) => l.type === 'symbol')?.id;
@@ -182,7 +221,6 @@ export function ControlMap({ corridor, styleUrl, onMapError }: Props) {
     });
     map.on('error', (e) => {
       const err = e.error as (Error & { status?: number }) | undefined;
-      // Single tile failures are normal on flaky links; style or auth failures are not.
       if ((e as { sourceId?: string }).sourceId === undefined || err?.status === 403) {
         cb.current.onMapError(
           err?.status === 403
@@ -194,7 +232,7 @@ export function ControlMap({ corridor, styleUrl, onMapError }: Props) {
     const userStop = (e: { originalEvent?: unknown }) => {
       if (!e.originalEvent) return;
       const st = store.getState();
-      if (st.followMode !== 'off') st.setFollowMode('off');
+      if (st.followMode === 'vehicle') st.setFollowMode('off');
     };
     map.on('dragstart', userStop);
     map.on('rotatestart', userStop);
@@ -202,57 +240,86 @@ export function ControlMap({ corridor, styleUrl, onMapError }: Props) {
     const ro = new ResizeObserver(() => map.resize());
     ro.observe(host);
 
-    // Camera requests (incident cards, clicks on hazards): fly to the queue, looking down the road.
-    const apply = (req: CameraRequest) => {
-      const c = corridorRef.current;
-      if (req.kind === 'point') {
-        map.flyTo({
-          center: [req.lon, req.lat],
-          zoom: Math.max(map.getZoom(), 15.5),
-          pitch: 60,
-          essential: true,
-        });
-        return;
-      }
-      const cw = c.id === req.corridor ? carriagewayOf(c, req.cw) : undefined;
-      if (!cw) {
-        pending.current = req;
-        return;
-      }
-      const v = queueView((m) => pointAtChainage(cw, m), req.tailM, req.headM);
+    const fly = (
+      v: CameraView | { center: [number, number]; zoom: number; bearing?: number; pitch?: number },
+      durationMs = 2600,
+    ) => {
       if (reduceRef.current) map.jumpTo(v);
-      else
-        map.flyTo({
-          ...v,
-          padding: { top: 120, bottom: 150, left: 20, right: 20 },
-          duration: 2800,
-          curve: 1.5,
-          essential: true,
-        });
+      else map.flyTo({ ...v, duration: durationMs, curve: 1.42, essential: true });
+    };
+
+    // Tiles are confined to the current view's area once a flight ends (only the latest flight).
+    let flightTok = 0;
+    const confineAfterFlight = () => {
+      const tok = ++flightTok;
+      map.setMaxBounds(null);
+      map.once('moveend', () => {
+        if (tok !== flightTok) return;
+        const g = viewGeo(store.getState().view, geo.current.zone, geo.current.yamuna);
+        if (g) map.setMaxBounds(boundsFor(g.bbox));
+      });
+    };
+
+    /** Switch views: fly there, then confine tiles to the new area. */
+    const showView = (id: ViewId) => {
+      const g = viewGeo(id, geo.current.zone, geo.current.yamuna);
+      if (!g) return false;
+      shownView.current = id;
+      confineAfterFlight();
+      const far =
+        map.getZoom() < 8 ||
+        !insideBox(map.getCenter().toArray() as [number, number], expandBbox(g.bbox, 20_000));
+      fly(g.camera(host.clientWidth, host.clientHeight), far ? 3600 : 2200);
+      return true;
+    };
+
+    // Camera requests (incident cards, clicks on hazards, Ghost Fleet): fly to the target.
+    let pending: CameraRequest | null = null;
+    const apply = (req: CameraRequest): boolean => {
+      if (req.kind === 'view') return showView(store.getState().view);
+      if (req.kind === 'point') {
+        fly({ center: [req.lon, req.lat], zoom: Math.max(map.getZoom(), 15.5), pitch: 60 });
+        return true;
+      }
+      const c = corridorOf(req.corridor);
+      const cw = c ? carriagewayOf(c, req.cw) : undefined;
+      if (!cw) return false;
+      const pointAt = (m: number) => pointAtChainage(cw, Math.min(cw.lengthM, Math.max(0, m)));
+      shownView.current = store.getState().view;
+      confineAfterFlight();
+      if (req.kind === 'queue') fly(queueView(pointAt, Math.max(0, req.tailM), req.headM), 2800);
+      else fly(stretchView(pointAt, req.fromM, req.toM, host.clientHeight), 3000);
+      return true;
     };
     let lastNonce = store.getState().cameraRequest?.nonce ?? 0;
-    const unsubCam = store.subscribe((s) => {
-      const r = s.cameraRequest;
+    const onCamera = (r: CameraRequest | null) => {
       if (r && r.nonce !== lastNonce) {
         lastNonce = r.nonce;
-        apply(r);
+        pending = apply(r) ? null : r;
       }
+    };
+    let lastView = store.getState().view;
+    const unsub = store.subscribe((s) => {
+      if (s.view !== lastView) {
+        lastView = s.view;
+        // A camera request in the same update (e.g. Ghost Fleet focus) wins over the view's default.
+        if (!(s.cameraRequest && s.cameraRequest.nonce !== lastNonce)) showView(s.view);
+      }
+      onCamera(s.cameraRequest);
     });
+    onCamera(store.getState().cameraRequest);
 
     // Animation loop.
     let raf = 0;
     let lastT = performance.now();
     let lastPrune = 0;
-    let lastFollow = 0;
     let lastDom = 0;
-    let lastCapture = 0;
-    let lastCommit = 0;
-    let localOffset: number | null = null;
-    let committedOffset: number | null = null;
     let chase: { lon: number; lat: number; bearing: number; pitch: number; zoom: number } | null =
       null;
     let missingSince = 0;
     let frameMsEma = 0;
+    const seenHazards = new Set<string>();
+    let hazardsPrimed = false;
     const frame = (tNow: number) => {
       raf = requestAnimationFrame(frame);
       const t0 = performance.now();
@@ -260,64 +327,48 @@ export function ControlMap({ corridor, styleUrl, onMapError }: Props) {
       lastT = tNow;
       const now = Date.now();
       const st = store.getState();
-      const c = corridorRef.current;
+      const { zone: z, yamuna: y, zoneLabel: label } = geo.current;
       if (now - lastPrune > PRUNE_MS) {
         lastPrune = now;
         vehicleBook.prune(now);
         st.pruneWaves(now);
       }
+      if (pending) {
+        const p = pending;
+        pending = null;
+        if (!apply(p)) pending = p;
+      }
+      // The view's geometry may arrive after the map: show it once it does.
+      if (shownView.current !== st.view && viewGeo(st.view, z, y) && !map.isMoving())
+        showView(st.view);
 
-      // Live data of this corridor.
-      const liveHazardsAll = activeHazards(st.bands, now);
-      if (now - lastCapture >= HISTORY_STEP_MS) {
-        lastCapture = now;
-        const withRoad = [];
-        for (const t of vehicleBook.values()) {
-          const r = renderVehicleOf(t, now);
-          withRoad.push({ ...r, corridor: t.corridor, cw: t.cw });
-        }
-        history.capture({ tMs: now, vehicles: withRoad, hazards: liveHazardsAll });
-      }
+      const inView = (corridor: string, lon: number, lat: number) =>
+        st.view === 'yamuna'
+          ? corridor === GHOST_CORRIDOR
+          : z
+            ? inZone(z, corridor, lon, lat)
+            : corridor !== GHOST_CORRIDOR;
 
-      // Replay clock: the store holds the committed value, the loop advances it smoothly.
-      if (st.replayOffsetS !== committedOffset) {
-        localOffset = st.replayOffsetS;
-        committedOffset = st.replayOffsetS;
+      const vehicles: RenderVehicle[] = [];
+      for (const t of vehicleBook.values()) {
+        const r = renderVehicleOf(t, now);
+        if (inView(t.corridor, r.lon, r.lat)) vehicles.push(r);
       }
-      if (localOffset !== null && st.replayPlaying) {
-        localOffset -= dtS * st.replaySpeed;
-        if (localOffset <= 0) {
-          localOffset = null;
-          committedOffset = null;
-          st.setReplay(null);
-        }
-      }
-      if (now - lastCommit > 100 && localOffset !== committedOffset) {
-        lastCommit = now;
-        committedOffset = localOffset;
-        store.setState({ replayOffsetS: localOffset });
-      }
-
-      let vehicles: RenderVehicle[];
-      let hazards: HazardState[];
-      let waves: Wave[];
-      if (localOffset === null) {
-        vehicles = [];
-        for (const t of vehicleBook.values())
-          if (t.corridor === c.id) vehicles.push(renderVehicleOf(t, now));
-        hazards = liveHazardsAll.filter((h) => h.corridor === c.id);
-        waves = st.waves.filter((w) => w.corridor === c.id);
-      } else {
-        const sample = history.sample(now - localOffset * 1000, c.id);
-        vehicles = sample?.vehicles ?? [];
-        hazards = sample?.hazards ?? [];
-        waves = [];
-      }
-      const flows = Object.values(st.flows).filter(
-        (f) => f.corridor === c.id && now - f.tMs < FLOW_MAX_AGE_MS,
+      const hazards = activeHazards(st.bands, now).filter((h) => inView(h.corridor, h.lon, h.lat));
+      const waves = st.waves.filter((w) =>
+        st.view === 'yamuna' ? w.corridor === GHOST_CORRIDOR : w.corridor !== GHOST_CORRIDOR,
       );
+      const flows = Object.values(st.flows).filter(
+        (f) =>
+          now - f.tMs < FLOW_MAX_AGE_MS &&
+          (st.view === 'yamuna' ? f.corridor === GHOST_CORRIDOR : f.corridor !== GHOST_CORRIDOR),
+      );
+      const fogs = Object.values(st.fog).filter((f) =>
+        st.view === 'yamuna' ? f.corridor === GHOST_CORRIDOR : z?.corridorIds.includes(f.corridor),
+      );
+      const warned = warnedSids(vehicles, hazards);
 
-      // Camera.
+      // Camera: vehicle chase.
       const selected = st.selectedSid ? vehicles.find((v) => v.sid === st.selectedSid) : undefined;
       if (st.followMode === 'vehicle') {
         if (selected) {
@@ -361,23 +412,72 @@ export function ControlMap({ corridor, styleUrl, onMapError }: Props) {
       } else {
         chase = null;
         missingSince = 0;
-        if (st.followMode === 'auto' && now - lastFollow > FOLLOW_CHECK_MS && !map.isMoving()) {
-          lastFollow = now;
-          const target = followTarget(hazards, vehicles);
-          if (target && !insideInnerBox(map, target)) {
-            map.easeTo({
-              center: target,
-              duration: reduceRef.current ? 0 : 1600,
-              essential: false,
-            });
-          }
+      }
+
+      // Ghost Fleet focus: once the fleet is on the map, fit the camera to it (once per start).
+      if (st.fleetFocusPending && st.view === 'yamuna' && st.followMode !== 'vehicle') {
+        const fleet = vehicles.filter(
+          (v) => isVirtual(v) && v.corridor === GHOST_CORRIDOR && v.cw === GHOST_CW,
+        );
+        const range =
+          fleet.length >= FLEET_FOCUS_MIN ? fleetRange(fleet.map((v) => v.chainageM)) : null;
+        if (range) {
+          st.setFleetFocusPending(false);
+          st.requestCamera(
+            {
+              kind: 'stretch',
+              corridor: GHOST_CORRIDOR,
+              cw: GHOST_CW,
+              fromM: range[0],
+              toM: range[1],
+            },
+            true,
+          );
         }
       }
 
+      // Auto-follow incidents: fly to each NEW hazard (hazards already there on load don't move the camera).
+      const fresh = hazards.filter((h) => !seenHazards.has(h.hazardId));
+      for (const h of fresh) seenHazards.add(h.hazardId);
+      if (!hazardsPrimed) {
+        if (st.snapshot.state === 'ok' || st.lastMessageMs !== null) hazardsPrimed = true;
+      } else if (fresh.length > 0 && st.followMode === 'auto' && !st.fleetFocusPending) {
+        const h = fresh[fresh.length - 1]!;
+        st.selectHazard(h.hazardId);
+        st.requestCamera(
+          {
+            kind: 'queue',
+            corridor: h.corridor,
+            cw: h.cw,
+            tailM: h.tailChainageM - 400,
+            headM: h.headChainageM + 100,
+          },
+          true,
+        );
+      }
+
       const center = map.getCenter();
+      const zoneOverlay: ZoneOverlay | null =
+        st.view === 'zone' && z
+          ? {
+              ring: z.ring,
+              streets:
+                z.streets.length > 0
+                  ? z.streets
+                  : z.corridorIds.flatMap(
+                      (id) =>
+                        corridorOf(id)?.carriageways.map((c) => c.coords as [number, number][]) ??
+                        [],
+                    ),
+              label,
+            }
+          : null;
       overlay.setProps({
         layers: buildLayers({
-          corridor: c,
+          corridorOf,
+          roads: st.view === 'yamuna' && y ? [y] : [],
+          zone: zoneOverlay,
+          showKmTicks: st.view === 'yamuna',
           styleKind: st.styleKind,
           nowMs: now,
           zoom: map.getZoom(),
@@ -386,21 +486,22 @@ export function ControlMap({ corridor, styleUrl, onMapError }: Props) {
           beforeId: beforeId && map.getLayer(beforeId) ? beforeId : undefined,
           hazards,
           flows,
-          fog: st.fog[c.id],
+          fogs,
           waves,
           vehicles,
+          warned,
           selectedSid: st.selectedSid,
           selectedHazardId: st.selectedHazardId,
         }),
       });
       frameMsEma = frameMsEma * 0.9 + (performance.now() - t0) * 0.1;
       if (now - lastDom > 500) {
-        host.dataset.frameMs = frameMsEma.toFixed(1);
         lastDom = now;
+        host.dataset.frameMs = frameMsEma.toFixed(1);
         host.dataset.vehicles = String(vehicles.length);
         host.dataset.hazards = String(hazards.length);
-        host.dataset.waves = String(st.waves.length);
-        host.dataset.mode = localOffset === null ? 'live' : 'replay';
+        host.dataset.waves = String(waves.length);
+        host.dataset.view = st.view;
         host.dataset.follow = st.followMode;
         host.dataset.building3d = map.getLayer(BUILDINGS_LAYER) ? 'true' : 'false';
       }
@@ -409,7 +510,7 @@ export function ControlMap({ corridor, styleUrl, onMapError }: Props) {
 
     return () => {
       cancelAnimationFrame(raf);
-      unsubCam();
+      unsub();
       ro.disconnect();
       map.off('styledata', onStyleData);
       try {
@@ -432,42 +533,21 @@ export function ControlMap({ corridor, styleUrl, onMapError }: Props) {
     mapRef.current?.setStyle(styleUrl);
   }, [styleUrl]);
 
-  // Corridor change: fly there, then confine tiles to the new area.
-  useEffect(() => {
-    const map = mapRef.current;
-    const prev = corridorRef.current;
-    corridorRef.current = corridor;
-    if (!map || prev.id === corridor.id) return;
-    const view = viewForCorridor(corridor, hostRef.current?.clientHeight ?? 700);
-    map.setMaxBounds(null);
-    const settle = () => map.setMaxBounds(boundsFor(corridorRef.current));
-    map.once('moveend', settle);
-    if (reduceRef.current) map.jumpTo(view);
-    else map.flyTo({ ...view, speed: 1.6, curve: 1.4, essential: true });
-    const p = pending.current;
-    if (p && p.kind === 'queue' && p.corridor === corridor.id) {
-      pending.current = null;
-      const cw = carriagewayOf(corridor, p.cw);
-      if (cw) {
-        const v = queueView((m) => pointAtChainage(cw, m), p.tailM, p.headM);
-        map.once('moveend', () => map.flyTo({ ...v, duration: 2400, essential: true }));
-      }
-    }
-  }, [corridor]);
-
-  // maplibre's own stylesheet sets `position: relative` on the container (and unlayered CSS beats
-  // Tailwind's layers), so the absolutely positioned wrapper gives the map its size.
   return (
     <div className="absolute inset-0 bg-mist-100">
       <div
         ref={hostRef}
         data-testid="control-map"
         role="application"
-        aria-label="Live corridor map. Drag to pan, scroll to zoom, right-drag to rotate and tilt. Click a vehicle to follow it."
+        aria-label="Live map of protected vehicles. Drag to pan, scroll to zoom, right-drag to rotate and tilt. Click a vehicle to follow it."
         style={{ width: '100%', height: '100%' }}
       />
     </div>
   );
+}
+
+function insideBox(p: [number, number], b: [number, number, number, number]): boolean {
+  return p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3];
 }
 
 /** Extruded 3D buildings from the style's own vector source (when it has a buildings layer). */
@@ -506,29 +586,6 @@ function addBuildings(map: MapLibreMap, beforeId: string | undefined): void {
   } catch {
     /* style without a usable buildings source: the flat map is fine */
   }
-}
-
-function followTarget(
-  hazards: ReadonlyArray<{ lon: number; lat: number }>,
-  vehicles: ReadonlyArray<{ lon: number; lat: number }>,
-): [number, number] | null {
-  const h = hazards[0];
-  if (h) return [h.lon, h.lat];
-  if (vehicles.length === 0) return null;
-  let lon = 0;
-  let lat = 0;
-  for (const v of vehicles) {
-    lon += v.lon;
-    lat += v.lat;
-  }
-  return [lon / vehicles.length, lat / vehicles.length];
-}
-
-/** True when the point sits inside the middle 60% of the canvas (no need to recentre). */
-function insideInnerBox(map: MapLibreMap, p: [number, number]): boolean {
-  const s = map.project(p);
-  const { clientWidth: w, clientHeight: h } = map.getCanvas();
-  return s.x > w * 0.2 && s.x < w * 0.8 && s.y > h * 0.2 && s.y < h * 0.8;
 }
 
 /**

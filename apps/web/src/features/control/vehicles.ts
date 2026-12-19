@@ -7,6 +7,8 @@ import { carriagewayOf, pointAtChainage } from '@kk/core/geo';
 import type { Corridor, Telemetry, TelemetryBatch } from '@kk/core/protocol';
 import { ingestSample, type VehicleTrack } from './geometry';
 
+export type { VehicleTrack };
+
 /** A vehicle silent for this long is dropped from the map. */
 export const VEHICLE_STALE_MS = 20_000;
 /** A vehicle counts as "online" if heard from within this window. */
@@ -17,6 +19,11 @@ const corridors = new Map<string, Corridor>();
 /** Register loaded geometry so batch vehicles (no heading) can be oriented along the road. */
 export function registerCorridor(corridor: Corridor): void {
   corridors.set(corridor.id, corridor);
+}
+
+/** Loaded corridor geometry by id (undefined until it has been loaded). */
+export function corridorOf(id: string): Corridor | undefined {
+  return corridors.get(id);
 }
 
 export function roadBearingAt(
@@ -47,6 +54,7 @@ export class VehicleBook {
         lat: t.lat,
         lon: t.lon,
         speedMps: t.speedMps,
+        accelMps2: t.accelMps2,
         headingDeg: t.headingDeg,
         src: t.src,
         demo: t.demo,
@@ -66,6 +74,7 @@ export class VehicleBook {
           lat: v.lat,
           lon: v.lon,
           speedMps: v.speedMps,
+          accelMps2: v.accelMps2,
           roadBearingDeg: roadBearingAt(b.corridor, b.cw, v.chainageM),
           src: b.src,
           demo: b.demo,
@@ -111,16 +120,20 @@ export class VehicleBook {
     return n;
   }
 
-  /** True when every live vehicle is simulated / when any is a real device. */
-  provenance(nowMs: number): { simulated: number; real: number } {
-    let simulated = 0;
+  /** Online vehicles split into real devices and virtual (Ghost Fleet) ones, optionally filtered. */
+  protectedNow(
+    nowMs: number,
+    keep?: (t: VehicleTrack) => boolean,
+  ): { real: number; virtual: number } {
     let real = 0;
+    let virtual = 0;
     for (const t of this.tracks.values()) {
       if (nowMs - t.recvMs > VEHICLE_ONLINE_MS) continue;
-      if (t.demo) simulated++;
+      if (keep && !keep(t)) continue;
+      if (t.src === 'ghost' || t.demo) virtual++;
       else real++;
     }
-    return { simulated, real };
+    return { real, virtual };
   }
 
   clear(): void {

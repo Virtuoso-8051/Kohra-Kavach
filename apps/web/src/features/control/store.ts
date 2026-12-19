@@ -1,33 +1,36 @@
 /**
- * Control Room state: hazards, flow, fog, incidents, warning waves and latency samples. Updated by
- * the MQTT feed (live) and by GET /v1/state (snapshot, because wildcard subscriptions get no
- * retained messages). Vehicles live in vehicles.ts (not React state).
+ * Control Room state: view, hazards, flow, fog, incidents, warning waves and latency samples.
+ * Updated by the MQTT feed (live) and by GET /v1/state (snapshot, because wildcard subscriptions get
+ * no retained messages). Vehicles live in vehicles.ts (not React state).
  */
 import type {
   FlowState,
   FogState,
   HazardBand,
   HazardState,
-  IncidentEvent,
   KkMessage,
   StateSnapshot,
 } from '@kk/core/protocol';
 import { create } from 'zustand';
 import { makeWave, percentile, shouldLaunchWave, type Wave } from './geometry';
-import { history } from './history';
+import type { IncidentEventX } from './incidentSchema';
 import { vehicleBook } from './vehicles';
+import { YAMUNA_ID } from './zone';
 
 export type MapStyleKind = 'satellite' | 'light';
 
-/** First is the default; later ones are used when the served corridor index does not have it. */
-export const PREFERRED_CORRIDORS = ['test-highway-a', 'test-highway-b'] as const;
-export const DEFAULT_CORRIDOR_ID: string = PREFERRED_CORRIDORS[0];
+/** The two views of the Control Room: the nodal officer's zone, and the Ghost Fleet demo road. */
+export type ViewId = 'zone' | 'yamuna';
 
-/** auto: drift to wherever the action is. vehicle: navigation-style chase of one vehicle. off: free camera. */
+export function viewOfCorridor(corridorId: string): ViewId {
+  return corridorId === YAMUNA_ID ? 'yamuna' : 'zone';
+}
+
+/** auto: fly to each new hazard. vehicle: chase one vehicle. off: free camera. */
 export type FollowMode = 'auto' | 'vehicle' | 'off';
 
 export interface RunState {
-  state: 'idle' | 'starting' | 'running' | 'done' | 'failed';
+  state: 'idle' | 'starting' | 'running' | 'stopping' | 'stopped' | 'done' | 'failed';
   runId?: string;
   progress?: number;
   startedMs?: number;
@@ -38,22 +41,56 @@ export interface RunState {
 /** One-shot camera instruction (consumed by the map). */
 export type CameraRequest =
   | { kind: 'queue'; corridor: string; cw: string; tailM: number; headM: number; nonce: number }
-  | { kind: 'point'; lat: number; lon: number; nonce: number };
+  | { kind: 'stretch'; corridor: string; cw: string; fromM: number; toM: number; nonce: number }
+  | { kind: 'point'; lat: number; lon: number; nonce: number }
+  | { kind: 'view'; nonce: number };
 
-export type CameraRequestInput =
-  | Omit<Extract<CameraRequest, { kind: 'queue' }>, 'nonce'>
-  | Omit<Extract<CameraRequest, { kind: 'point' }>, 'nonce'>;
+type WithoutNonce<T> = T extends unknown ? Omit<T, 'nonce'> : never;
+export type CameraRequestInput = WithoutNonce<CameraRequest>;
 
-export const REPLAY_SPEEDS = [1, 4, 8] as const;
 const MAX_LATENCY_SAMPLES = 300;
 const MAX_WAVES = 12;
-/** Ignore latency samples outside this range (clock skew between phone and browser). */
+/** Ignore latency samples outside this range (a broken clock, a replayed message). */
 const LATENCY_RANGE_MS = [0, 30_000] as const;
 export const ALERT_WINDOW_MS = 10 * 60_000;
 export const MIN_LATENCY_SAMPLES = 3;
+/** A hazard first seen live counts for latency only if fusion created it at most this long ago. */
+export const FIRST_SIGHT_MAX_AGE_MS = 5_000;
 
 export const bandKey = (corridor: string, cw: string, band: number) => `${corridor}/${cw}/${band}`;
 export const flowKey = (corridor: string, cw: string) => `${corridor}/${cw}`;
+
+/**
+ * Server clock offset (server - device, ms) from GET /v1/time, so detect-to-screen latency compares
+ * the phone's report time (server time base) with this screen's receive time on the same base.
+ */
+let clockOffsetMs = 0;
+export function setClockOffset(ms: number): void {
+  clockOffsetMs = Number.isFinite(ms) ? ms : 0;
+}
+export function serverNow(deviceMs = Date.now()): number {
+  return deviceMs + clockOffsetMs;
+}
+
+/**
+ * Detect-to-screen sample for a hazard update, or null. Only a NEW report (lastEventId changed)
+ * arriving live counts: republishes after decay, flow sightings or the periodic refresh carry the
+ * old report's time and would otherwise count the time since that report as "latency".
+ */
+export function latencySample(
+  prev: Pick<HazardState, 'lastEventId'> | undefined,
+  next: Pick<HazardState, 'lastEventId' | 'lastReportTDetectMs'> & Partial<Pick<HazardState, 'firstSeenMs'>>,
+  live: boolean,
+  serverNowMs: number,
+): number | null {
+  if (!live) return null;
+  if (prev && prev.lastEventId === next.lastEventId) return null;
+  // First sight of a hazard: only a hazard born just now is a fresh report. An older one (page
+  // opened mid-incident, snapshot not loaded yet) may be a republish of a report we never saw.
+  if (!prev && next.firstSeenMs !== undefined && serverNowMs - next.firstSeenMs > FIRST_SIGHT_MAX_AGE_MS) return null;
+  const ms = serverNowMs - next.lastReportTDetectMs;
+  return ms >= LATENCY_RANGE_MS[0] && ms <= LATENCY_RANGE_MS[1] ? ms : null;
+}
 
 export interface SnapshotStatus {
   state: 'idle' | 'loading' | 'ok' | 'error';
@@ -62,43 +99,41 @@ export interface SnapshotStatus {
 }
 
 export interface ControlState {
-  corridorId: string;
+  view: ViewId;
   styleKind: MapStyleKind;
   followMode: FollowMode;
   selectedSid: string | null;
   selectedHazardId: string | null;
-  /** null = live; otherwise seconds behind live. */
-  replayOffsetS: number | null;
-  replayPlaying: boolean;
-  replaySpeed: number;
   run: RunState;
   cameraRequest: CameraRequest | null;
+  /** After a Ghost Fleet start: fit the camera to the fleet once its vehicles arrive. */
+  fleetFocusPending: boolean;
   bands: Record<string, HazardBand>;
   flows: Record<string, FlowState>;
   fog: Record<string, FogState>;
-  incidents: Record<string, IncidentEvent>;
+  incidents: Record<string, IncidentEventX>;
   /** Last known state of every hazard seen this session (cleared ones included, for the feed). */
   hazardHistory: Record<string, HazardState>;
   lastWaveMs: Record<string, number>;
+  /** Tail chainage when each hazard's last wave started (a queue growing upstream re-warns). */
+  lastWaveTailM: Record<string, number>;
   waves: Wave[];
   latencySamples: number[];
   lastMessageMs: number | null;
   snapshot: SnapshotStatus;
 
-  setCorridor(id: string): void;
+  setView(view: ViewId): void;
   setStyleKind(kind: MapStyleKind): void;
   setFollowMode(mode: FollowMode): void;
   selectVehicle(sid: string | null): void;
   selectHazard(id: string | null): void;
-  setReplay(offsetS: number | null): void;
-  setReplayPlaying(on: boolean): void;
-  setReplaySpeed(x: number): void;
   setRun(run: RunState): void;
-  requestCamera(req: CameraRequestInput): void;
+  setFleetFocusPending(on: boolean): void;
+  requestCamera(req: CameraRequestInput, keepFollow?: boolean): void;
   applyBand(band: HazardBand, live: boolean, nowMs: number): void;
   applyFlow(flow: FlowState): void;
   applyFog(fog: FogState): void;
-  applyIncident(inc: IncidentEvent): void;
+  applyIncident(inc: IncidentEventX): void;
   applySnapshot(snap: StateSnapshot, nowMs: number): void;
   setSnapshotStatus(s: SnapshotStatus): void;
   pruneWaves(nowMs: number): void;
@@ -112,31 +147,30 @@ const EMPTY = {
   incidents: {},
   hazardHistory: {},
   lastWaveMs: {},
+  lastWaveTailM: {},
   waves: [] as Wave[],
   latencySamples: [] as number[],
   lastMessageMs: null as number | null,
 };
 
 export const useControlStore = create<ControlState>((set, get) => ({
-  corridorId: DEFAULT_CORRIDOR_ID,
-  styleKind: 'satellite',
+  view: 'zone',
+  styleKind: 'light',
   followMode: 'auto',
   selectedSid: null,
   selectedHazardId: null,
-  replayOffsetS: null,
-  replayPlaying: false,
-  replaySpeed: 1,
   run: { state: 'idle' },
   cameraRequest: null,
+  fleetFocusPending: false,
   ...EMPTY,
   snapshot: { state: 'idle' },
 
-  setCorridor: (corridorId) =>
+  setView: (view) =>
     set((s) =>
-      s.corridorId === corridorId
+      s.view === view
         ? s
         : {
-            corridorId,
+            view,
             selectedSid: null,
             selectedHazardId: null,
             followMode: s.followMode === 'vehicle' ? 'auto' : s.followMode,
@@ -150,19 +184,13 @@ export const useControlStore = create<ControlState>((set, get) => ({
       sid ? { selectedSid: sid, followMode: 'vehicle' } : { selectedSid: null, followMode: 'off' },
     ),
   selectHazard: (selectedHazardId) => set({ selectedHazardId }),
-  setReplay: (offsetS) =>
-    set(
-      offsetS === null
-        ? { replayOffsetS: null, replayPlaying: false }
-        : { replayOffsetS: Math.max(0, offsetS) },
-    ),
-  setReplayPlaying: (replayPlaying) => set({ replayPlaying }),
-  setReplaySpeed: (replaySpeed) => set({ replaySpeed }),
   setRun: (run) => set({ run }),
-  requestCamera: (req) =>
+  setFleetFocusPending: (fleetFocusPending) => set({ fleetFocusPending }),
+  requestCamera: (req, keepFollow = false) =>
     set((s) => ({
       cameraRequest: { ...req, nonce: (s.cameraRequest?.nonce ?? 0) + 1 } as CameraRequest,
-      followMode: 'off',
+      ...(keepFollow ? {} : { followMode: s.followMode === 'vehicle' ? 'off' : s.followMode }),
+      ...(keepFollow ? {} : { selectedSid: s.followMode === 'vehicle' ? null : s.selectedSid }),
     })),
 
   applyBand(band, live, nowMs) {
@@ -172,20 +200,28 @@ export const useControlStore = create<ControlState>((set, get) => ({
     if (prev && prev.publishedMs > band.publishedMs) return; // stale retained/duplicate
     const history = { ...s.hazardHistory };
     const lastWaveMs = { ...s.lastWaveMs };
+    const lastWaveTailM = { ...s.lastWaveTailM };
     const waves = [...s.waves];
     const latency = [...s.latencySamples];
     const nowIds = new Set(band.hazards.map((h) => h.hazardId));
+    const serverMs = serverNow(nowMs);
 
     for (const h of band.hazards) {
       const before = history[h.hazardId];
-      if (live && shouldLaunchWave(before, h, lastWaveMs[h.hazardId], nowMs)) {
+      // Compare the tail with where it was at the last wave, so a queue creeping upstream a few
+      // metres per update still re-warns once it has grown by the threshold.
+      const tailRef = lastWaveTailM[h.hazardId];
+      const ref =
+        before && tailRef !== undefined
+          ? { ...before, tailChainageM: Math.max(before.tailChainageM, tailRef) }
+          : before;
+      if (live && shouldLaunchWave(ref, h, lastWaveMs[h.hazardId], nowMs)) {
         waves.push(makeWave(h, nowMs));
         lastWaveMs[h.hazardId] = nowMs;
+        lastWaveTailM[h.hazardId] = h.tailChainageM;
       }
-      if (live && (!before || before.updatedMs !== h.updatedMs)) {
-        const ms = nowMs - h.lastReportTDetectMs;
-        if (ms >= LATENCY_RANGE_MS[0] && ms <= LATENCY_RANGE_MS[1]) latency.push(ms);
-      }
+      const ms = latencySample(before, h, live, serverMs);
+      if (ms !== null) latency.push(ms);
       history[h.hazardId] = h;
     }
     // A hazard that left its band was cleared or expired: keep it in the feed as CLEARED.
@@ -200,6 +236,7 @@ export const useControlStore = create<ControlState>((set, get) => ({
       bands: { ...s.bands, [key]: band },
       hazardHistory: history,
       lastWaveMs,
+      lastWaveTailM,
       waves: waves.slice(-MAX_WAVES),
       latencySamples: latency.slice(-MAX_LATENCY_SAMPLES),
       lastMessageMs: live ? nowMs : s.lastMessageMs,
@@ -217,7 +254,9 @@ export const useControlStore = create<ControlState>((set, get) => ({
     set((s) => {
       const prev = s.incidents[inc.incidentId];
       if (prev && prev.updatedMs > inc.updatedMs) return s;
-      return { incidents: { ...s.incidents, [inc.incidentId]: inc }, lastMessageMs: Date.now() };
+      // A plain IncidentEvent (older publisher) must not erase a known accident block.
+      const merged = prev?.accident && !inc.accident ? { ...inc, accident: prev.accident } : inc;
+      return { incidents: { ...s.incidents, [inc.incidentId]: merged }, lastMessageMs: Date.now() };
     }),
 
   applySnapshot(snap, nowMs) {
@@ -250,15 +289,13 @@ export const useControlStore = create<ControlState>((set, get) => ({
   },
   reset() {
     vehicleBook.clear();
-    history.clear();
     set({
       ...EMPTY,
       snapshot: { state: 'idle' },
       selectedSid: null,
       selectedHazardId: null,
-      replayOffsetS: null,
-      replayPlaying: false,
       cameraRequest: null,
+      fleetFocusPending: false,
     });
   },
 }));
@@ -283,7 +320,7 @@ export function ingestMessage(msg: KkMessage, nowMs = Date.now()): void {
       st.applyFog(msg);
       break;
     case 'inc':
-      st.applyIncident(msg);
+      st.applyIncident(msg as IncidentEventX);
       break;
     default:
       break;
@@ -313,7 +350,7 @@ export function activeHazards(
 /** Hazards first seen within the last 10 minutes (any status): the "alerts" KPI. */
 export function recentAlertCount(
   history: Record<string, HazardState>,
-  incidents: Record<string, IncidentEvent>,
+  incidents: Record<string, IncidentEventX>,
   nowMs: number,
 ): number {
   const ids = new Set<string>();
@@ -351,12 +388,17 @@ export interface FeedItem {
   status: string;
   demo: boolean;
   hazardId: string;
+  /** Incidents only: id for POST /v1/incidents/{id}/ack, and who acknowledged it. */
+  incidentId?: string;
+  ackBy?: string;
+  /** The full incident (status chips), incidents only. */
+  incident?: IncidentEventX;
 }
 
 /** Incident feed: incidents first (they carry ack state), hazards without an incident next. */
 export function buildFeed(
   history: Record<string, HazardState>,
-  incidents: Record<string, IncidentEvent>,
+  incidents: Record<string, IncidentEventX>,
   limit = 40,
 ): FeedItem[] {
   const items: FeedItem[] = [];
@@ -377,6 +419,9 @@ export function buildFeed(
       status: i.status,
       demo: i.demo,
       hazardId: i.hazardId,
+      incidentId: i.incidentId,
+      ...(i.ackBy ? { ackBy: i.ackBy } : {}),
+      incident: i,
     });
   }
   for (const h of Object.values(history)) {
@@ -397,5 +442,7 @@ export function buildFeed(
       hazardId: h.hazardId,
     });
   }
-  return items.sort((a, b) => b.tMs - a.tMs).slice(0, limit);
+  // Open accidents first, then newest first.
+  const rank = (i: FeedItem) => (i.incident?.accident && i.incident.status !== 'CLOSED' ? 1 : 0);
+  return items.sort((a, b) => rank(b) - rank(a) || b.tMs - a.tMs).slice(0, limit);
 }

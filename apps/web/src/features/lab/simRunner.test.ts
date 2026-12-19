@@ -47,6 +47,20 @@ describe('runSide', () => {
     expect(without.triggerM - last).toBeLessThan(400);
   });
 
+  it('records when the truck stops and the engine arrival speed as it develops', () => {
+    expect(without.triggerTimeS).toBe(20);
+    expect(without.arrivalSpeedMps.length).toBe(without.frameCount);
+    expect(Number.isNaN(without.arrivalSpeedMps[0]!)).toBe(true);
+    const metrics = runSimulation(buildLabConfig(DEFAULT_SETTINGS, 0)).metrics;
+    const last = without.frameCount - 1;
+    expect(without.arrivalSpeedMps[last]!).toBeCloseTo(metrics.meanSpeedAtTailArrivalMps!, 4);
+    expect(without.arrivals[last]).toBe(metrics.tailArrivals);
+    // Warned drivers reach the queue slower.
+    expect(withK.arrivalSpeedMps[last]!).toBeLessThan(without.arrivalSpeedMps[last]!);
+    expect(withK.warnedCum[last]!).toBeGreaterThan(50);
+    expect(without.warnedCum[last]).toBe(0);
+  });
+
   it('clear air has no collisions', () => {
     const clear = runSide({ ...DEFAULT_SETTINGS, visibilityM: 300 }, 'without');
     expect(clear.collisions.length).toBe(0);

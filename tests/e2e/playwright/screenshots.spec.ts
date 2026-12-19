@@ -20,12 +20,25 @@ test('landing v3 (desktop)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await expect(page.getByTestId('hero-scene')).toBeVisible();
-  await page.waitForTimeout(6500); // preloader, headline reveal and a few seconds of the cruising shot
+  await expect(page.getByTestId('film')).toHaveAttribute('data-ready', 'true', { timeout: 90_000 });
+  await page.waitForTimeout(6500); // preloader, headline reveal and a few seconds of the opening shot
   await page.screenshot({ path: shot('v3-landing-hero') });
-  for (const i of [2, 3, 4, 5, 6]) {
-    await page.getByTestId(`how-step-${i}`).click();
-    await page.waitForTimeout(6000);
-    await page.screenshot({ path: shot(`v3-landing-step${i}`) });
+  // One still per beat of the explainer film (the film is a pure function of its clock).
+  await page.getByTestId('film-toggle').click();
+  for (const [name, t] of [
+    ['without', 14.8],
+    ['detect', 23.5],
+    ['fanout', 31],
+    ['spoken', 34],
+    ['operator', 44.5],
+    ['result', 48.5],
+  ] as const) {
+    await page.evaluate(
+      (x) => (window as unknown as { __kkFilm: { seek(t: number): void } }).__kkFilm.seek(x),
+      t,
+    );
+    await page.waitForTimeout(1500);
+    await page.getByTestId('film-stage').screenshot({ path: shot(`film-${name}`) });
   }
   await page.goto('/#safe-speed');
   await page.getByTestId('visibility-slider').fill('50');

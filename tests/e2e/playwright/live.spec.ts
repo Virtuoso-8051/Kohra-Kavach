@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 /**
- * Live Drive mode with a mocked GPS drive on the City–Town road (southbound), using the in-page
+ * Live Drive mode with a mocked GPS drive on Test Highway B (southbound), using the in-page
  * loopback broker (?transport=loopback) so no AWS connection is needed. The clock-sync and
  * recordings APIs and the S3 upload are mocked at the network layer.
  */

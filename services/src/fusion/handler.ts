@@ -28,13 +28,14 @@ import { HazardReport, parseTopic } from '@kk/core/protocol';
 import type { HazardState } from '@kk/core/protocol';
 import type { Context } from 'aws-lambda';
 import { ddb } from '../lib/aws.js';
-import { carriagewayPairs, corridorById } from '../lib/corridors.js';
+import { carriagewayPairs, corridorById, isZoneStreet } from '../lib/corridors.js';
 import { RuleEnvelope, stripEnvelope } from '../lib/envelope.js';
 import { requireEnv } from '../lib/env.js';
 import { mutateFusion, publishBands } from '../lib/fusion-store.js';
 import { emitIncidents } from '../lib/incidents.js';
 import { TTL_S, expiresAt } from '../lib/keys.js';
 import { logger } from '../lib/log.js';
+import { activeZoneStreets, markZoneStreetActive } from '../lib/zone-active.js';
 
 /** Tick republishes live bands whose last publish is older than this (scheduler runs every 60 s). */
 export const TICK_REFRESH_AFTER_MS = 50_000;
@@ -140,6 +141,8 @@ async function onReport(event: FusionEvent): Promise<FusionHandlerResult> {
     publishBands(tables.hazards, report.corridor, report.cw, result.scheduled),
     emitIncidents(result.opened),
     auditReport(tables.reports, report, result.extra.outcome, result.extra.hazardId, kkRxMs, client),
+    // Nodal-zone streets are swept by the tick only while they are in the active register.
+    isZoneStreet(report.corridor) ? markZoneStreetActive(tables.hazards, report.corridor, report.cw) : Promise.resolve(),
   ]);
 
   const nowMs = Date.now();
@@ -165,8 +168,13 @@ async function onTick(): Promise<FusionHandlerResult> {
   const hazardsTable = requireEnv('HAZARDS_TABLE');
   let published = 0;
   let opened = 0;
+  // Catalogued roads every minute, plus the nodal-zone streets that had a report recently.
+  const zonePairs = await activeZoneStreets(hazardsTable).catch((err: unknown) => {
+    logger.error('active zone streets could not be read', { error: String(err) });
+    return [];
+  });
   const outcomes = await Promise.allSettled(
-    carriagewayPairs().map(async ({ corridor, cw }) => {
+    [...carriagewayPairs(), ...zonePairs].map(async ({ corridor, cw }) => {
       const r = await mutateFusion(hazardsTable, corridor, cw, (state) => ({ state, extra: null }), { refreshAfterMs: TICK_REFRESH_AFTER_MS });
       const [n] = await Promise.all([publishBands(hazardsTable, corridor, cw, r.scheduled), emitIncidents(r.opened)]);
       published += n;

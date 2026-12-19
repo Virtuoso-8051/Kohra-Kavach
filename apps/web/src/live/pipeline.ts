@@ -124,6 +124,11 @@ export interface LiveClock {
 
 export interface LivePipelineOptions {
   corridor: Corridor;
+  /**
+   * Fog source when the corridor has no fog estimate of its own (a nodal-zone street): the fog of
+   * this corridor is used, worst band (the zone is a few km across, so its fog is one estimate).
+   */
+  fogCorridor?: string;
   mode: LiveMode;
   role: RecordingRole;
   sid: string;
@@ -334,8 +339,9 @@ export class LivePipeline {
       corridor: o.corridor,
       ...(o.mode === 'WALKING' ? { geoParams: geoParams(WALKING_TEST_GEO_OVERRIDES) } : {}),
     });
-    this.fogOff = o.transport.subscribe(topics.fog(o.corridor.id), FogState, (f) => {
-      if (f.corridor === o.corridor.id) this.fog = f;
+    const fogId = o.fogCorridor ?? o.corridor.id;
+    this.fogOff = o.transport.subscribe(topics.fog(fogId), FogState, (f) => {
+      if (f.corridor === fogId) this.fog = f;
     });
   }
 
@@ -543,6 +549,12 @@ export class LivePipeline {
   private visibilityAt(pos: LivePosition): number | null {
     const f = this.fog;
     if (!f) return null;
+    if (this.o.fogCorridor) {
+      // Proxy fog (zone street): the worst visibility of the zone's fog corridor.
+      let worst: number | null = null;
+      for (const b of f.bands) if (worst === null || b.visibilityM < worst) worst = b.visibilityM;
+      return worst;
+    }
     const band = f.bands.find((b) => b.cw === pos.cw && b.band === pos.band);
     return band ? band.visibilityM : null;
   }

@@ -1,6 +1,7 @@
 /**
  * GET /v1/state
- * Current hazards, traffic flow and fog for every catalogued corridor, as one StateSnapshot. The
+ * Current hazards, traffic flow and fog for every catalogued corridor (and every nodal-zone street
+ * with a recent report), as one StateSnapshot. The
  * Control Room loads this on open because MQTT wildcard subscribers receive no retained messages
  * (plan §5.1), then follows live updates over MQTT.
  *
@@ -18,6 +19,7 @@ import { requireEnv } from '../lib/env.js';
 import { NO_STORE, apiError, ok, withRequest } from '../lib/http.js';
 import { carriagewayKey } from '../lib/keys.js';
 import { logger } from '../lib/log.js';
+import { activeZoneStreets } from '../lib/zone-active.js';
 import { buildSnapshot } from '../lib/state.js';
 
 /** Safety stop for pagination (1 MB per page): far above any real table size. */
@@ -34,6 +36,8 @@ export const handler = withRequest('state', async (_event, context) => {
 
   let items: { hazards: unknown[]; flow: unknown[]; fog: unknown[] };
   try {
+    // Nodal-zone streets: only those with a recent report (lib/zone-active.ts), not all of them.
+    for (const z of await activeZoneStreets(tables.hazards)) cwKeys.push(carriagewayKey(z.corridor, z.cw));
     const [hazards, flow, fog] = await Promise.all([
       queryPartitions(tables.hazards, cwKeys),
       queryPartitions(tables.flow, cwKeys),

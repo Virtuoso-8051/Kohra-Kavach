@@ -11,7 +11,7 @@
 export const STATIC_EXTENSIONS = [
   'css', 'gif', 'ico', 'jpg', 'jpeg', 'js', 'json', 'map', 'mp3', 'png', 'svg', 'txt', 'webmanifest',
   'webp', 'woff', 'woff2', 'avif', 'bin', 'csv', 'geojson', 'glb', 'gltf', 'ktx2', 'mjs', 'mp4',
-  'ogg', 'otf', 'pdf', 'ttf', 'wasm', 'wav', 'webm', 'xml', 'ndjson',
+  'ogg', 'otf', 'pdf', 'ttf', 'wasm', 'wav', 'webm', 'xml', 'ndjson', 'hdr', 'exr',
 ] as const;
 
 export interface AmplifyRule {

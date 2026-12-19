@@ -16,7 +16,7 @@ test.use({
   geolocation: { latitude: 25.577627, longitude: 85.127336, accuracy: 5 },
 });
 
-// A -> B: City–Town southbound carriageway (mapped); B -> C: east, off every mapped road.
+// A -> B: Test Highway B southbound carriageway (mapped); B -> C: east, off every mapped road.
 const A = { lat: 25.577627, lon: 85.127336 };
 const B = { lat: 25.565636, lon: 85.123836 };
 const C = { lat: 25.565636, lon: 85.13 };
@@ -26,7 +26,7 @@ const ROUTE = {
   Routes: [
     {
       Summary: { Distance: 2000, Duration: 240 },
-      MajorRoadLabels: [{ RouteNumber: { Language: 'en', Value: 'Highway A' } }],
+      MajorRoadLabels: [{ RouteNumber: { Language: 'en', Value: 'NH-48' } }],
       Legs: [
         {
           Geometry: {
@@ -43,14 +43,14 @@ const ROUTE = {
                 Distance: 1370,
                 Duration: 160,
                 GeometryOffset: 0,
-                Instruction: 'Head south on Highway A. Go for 1.4 km.',
+                Instruction: 'Head south on NH-48. Go for 1.4 km.',
               },
               {
                 Type: 'Turn',
                 Distance: 620,
                 Duration: 80,
                 GeometryOffset: 1,
-                Instruction: 'Turn left onto Locality Road. Go for 620 m.',
+                Instruction: 'Turn left onto Test Market Road. Go for 620 m.',
                 TurnStepDetails: { SteeringDirection: 'Left', TurnIntensity: 'Typical' },
               },
               {
@@ -84,11 +84,11 @@ async function mockAws(page: Page): Promise<{ suggest: number; routes: number }>
       json: {
         ResultItems: [
           {
-            Title: 'Locality Chowk, City, State, India',
+            Title: 'Test Chowk, Test Town, India',
             SuggestResultItemType: 'Place',
             Place: {
               PlaceId: 'e2e-place-1',
-              Address: { Label: 'Locality Chowk, City, State, India' },
+              Address: { Label: 'Test Chowk, Test Town, India' },
               Position: [C.lon, C.lat],
             },
           },
@@ -140,16 +140,16 @@ test('Where to: search, route on the map, next turn, Kavach on/off the mapped ro
   // Search a destination (biased to my position) and pick it.
   const input = page.getByTestId('where-to-input');
   await input.click();
-  await input.fill('Locality');
+  await input.fill('Test Chowk');
   const option = page.getByTestId('where-to-option').first();
-  await expect(option).toContainText('Locality Chowk');
+  await expect(option).toContainText('Test Chowk');
   await option.click();
 
   // Route summary: distance, time and the major road; route and destination on the map.
   const summary = page.getByTestId('nav-summary');
   await expect(summary).toHaveAttribute('data-status', 'ready');
-  await expect(page.getByTestId('nav-dest')).toHaveText('Locality Chowk');
-  await expect(page.getByTestId('nav-eta')).toContainText('2.0 km · 4 min · Highway A');
+  await expect(page.getByTestId('nav-dest')).toHaveText('Test Chowk');
+  await expect(page.getByTestId('nav-eta')).toContainText('2.0 km · 4 min · NH-48');
   await expect(page.getByTestId('map-destination')).toBeAttached();
   expect(seen.routes).toBe(1);
   await shot(page, 'v3-drive-nav-route');
@@ -170,7 +170,7 @@ test('Where to: search, route on the map, next turn, Kavach on/off the mapped ro
   await expect(page.getByTestId('drive-stop')).toBeVisible({ timeout: 25_000 });
   const next = page.getByTestId('nav-next');
   await expect(next).toHaveAttribute('data-kind', 'left');
-  await expect(next).toContainText('Turn left onto Locality Road.');
+  await expect(next).toContainText('Turn left onto Test Market Road.');
 
   await moveAlong(context, page, A, B, 6);
   await expect(page.getByTestId('live-strip')).toHaveAttribute('data-matched', 'yes');

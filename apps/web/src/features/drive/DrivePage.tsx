@@ -29,6 +29,7 @@ import { setNavApi, useNavStore } from './nav/navStore';
 import { NextTurn } from './nav/NextTurn';
 import { WhereTo } from './nav/WhereTo';
 import { RoadChip } from './RoadChip';
+import { useRoadOptions } from './roadOptions';
 import { useConfigStore } from '../../lib/config';
 import { useDocumentTitle, useOnline, useRuntimeConfig, useWakeLock } from '../../lib/hooks';
 import { t, useLangStore, type MsgId } from '../../lib/i18n';
@@ -123,6 +124,7 @@ export function DrivePage() {
   const detect = useLiveStore((s) => s.detect);
   const corridor = useLiveStore((s) => s.corridor);
   const index = useLiveStore((s) => s.index);
+  const roads = useRoadOptions(lang);
   const livePos = useLiveStore((s) => s.stats?.position ?? null);
   const liveMode = useLiveStore((s) => s.mode);
   const vehicles = useTrafficStore((s) => s.vehicles);
@@ -712,9 +714,7 @@ export function DrivePage() {
               className="kk-glass inline-flex items-center gap-2 self-start rounded-full px-3 py-1 text-[13px] font-semibold"
             >
               <ShieldCheck className="size-4 shrink-0 text-d-safe" aria-hidden />
-              {ds(lang, 'kavachOn', {
-                name: lang === 'hi' && corridor.nameHi ? corridor.nameHi : corridor.name,
-              })}
+              {ds(lang, 'kavachOn', { name: roads.roadName(corridor) })}
             </p>
           )}
           <HazardCard

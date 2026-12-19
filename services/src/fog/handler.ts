@@ -1,7 +1,7 @@
 /**
  * Fog ingest Lambda (plan §6.6), run by EventBridge Scheduler every 10 minutes:
  *  1. METAR from aviationweather.gov (one batched request; stations verified live on 18 Dec 2026:
- *     VIDP, VIDD, VIAG for the Yamuna Expressway, VEPT City and VEGY Town for City–Town);
+ *     VIDP, VIDD, VIAG for the Yamuna Expressway, VEPT and VEGY for the test highways);
  *  2. Open-Meteo hourly visibility, temperature, dew point and wind at a few points per corridor;
  *  3. core estimateFog -> FogState RETAINED on kk/v1/fog/{corridor} (expiry 1 h) and Fog table rows.
  * Network failures never throw: METAR falls back to the stations saved by the previous run (the

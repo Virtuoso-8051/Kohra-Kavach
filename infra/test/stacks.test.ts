@@ -311,12 +311,15 @@ describe('KkApi', () => {
       .sort();
     expect(routes).toEqual([
       'GET /v1/corridors',
+      'GET /v1/incidents',
       'GET /v1/runs/{runId}',
       'GET /v1/runs/{runId}/result',
       'GET /v1/state',
       'GET /v1/time',
+      'POST /v1/incidents/{id}/ack',
       'POST /v1/montecarlo',
       'POST /v1/recordings/{recordingId}/chunks',
+      'POST /v1/runs/{runId}/stop',
       'POST /v1/scenarios',
     ]);
     t.api.hasResourceProperties('AWS::ApiGatewayV2::Stage', {

@@ -92,7 +92,7 @@ describe('KkWorkflows', () => {
 
   it('sizes the Lambdas for their jobs (nodejs22.x arm64, X-Ray)', () => {
     const fns = Object.values(t.findResources('AWS::Lambda::Function') as Resources).filter((f) => f.Properties?.Runtime === 'nodejs22.x');
-    expect(fns).toHaveLength(9);
+    expect(fns).toHaveLength(10);
     for (const fn of fns) expect(fn.Properties).toMatchObject({ Architectures: ['arm64'], TracingConfig: { Mode: 'Active' } });
     t.hasResourceProperties('AWS::Lambda::Function', { Description: Match.stringLikeRegexp('^Monte Carlo: run one batch'), MemorySize: 1769, Timeout: 120 });
     t.hasResourceProperties('AWS::Lambda::Function', { Description: Match.stringLikeRegexp('^Ghost Fleet'), Timeout: 900 });

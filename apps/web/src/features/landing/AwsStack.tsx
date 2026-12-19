@@ -15,7 +15,7 @@ interface Layer {
   services: readonly Service[];
 }
 
-/** Plan section 4: every service has a real job. */
+/** Every service listed here is deployed and has a real job (keep in step with infra/). */
 const LAYERS: readonly Layer[] = [
   {
     title: 'Real time',
@@ -28,12 +28,12 @@ const LAYERS: readonly Layer[] = [
       {
         id: 'cognito',
         name: 'Amazon Cognito',
-        job: 'Anonymous guest credentials for drivers, scoped to their own topics; operator sign-in for Control Room actions.',
+        job: 'Anonymous guest credentials for drivers, scoped to their own topics (identity pool), and operator sign-in for the Control Room (user pool with an operators group).',
       },
       {
         id: 'apigw',
         name: 'Amazon API Gateway',
-        job: 'HTTP API for time sync, incidents, acknowledgements, manual hazards and scenario control.',
+        job: 'HTTP API for time sync, live state, corridors, the incident list, operator acknowledgements (Cognito JWT authorizer), flight-recorder uploads and simulation runs.',
       },
     ],
   },
@@ -43,19 +43,23 @@ const LAYERS: readonly Layer[] = [
       {
         id: 'lambda',
         name: 'AWS Lambda',
-        job: 'Fusion of hazard reports, flow analysis, fog ingest, API handlers, the Ghost Fleet runner and Monte Carlo batches.',
+        job: 'Fusion of hazard reports, flow analysis, fog ingest, API handlers, incident workflow tasks, the Ghost Fleet runner and Monte Carlo batches.',
       },
       {
         id: 'sfn',
         name: 'AWS Step Functions',
-        job: 'Incident workflow with acknowledgement and escalation, scenario runs, and the distributed Monte Carlo of thousands of simulated crashes.',
+        job: 'Incident workflow: email alert, wait for an operator to acknowledge, escalate after two minutes, monitor until the road clears, then write an after-action report. Also Ghost Fleet scenario runs and the distributed Monte Carlo of thousands of simulated crashes.',
       },
       {
         id: 'eb',
         name: 'Amazon EventBridge',
-        job: 'Event bus for incident events, and a scheduler that pulls fog observations.',
+        job: 'Event bus that starts the incident workflow when a hazard is confirmed, and a scheduler for the fog ingest and the fusion tick.',
       },
-      { id: 'sns', name: 'Amazon SNS', job: 'Email alerts to operators and escalation contacts.' },
+      {
+        id: 'sns',
+        name: 'Amazon SNS',
+        job: 'Email alerts to operators for every new incident, and again when nobody acknowledges it in time.',
+      },
     ],
   },
   {
@@ -74,17 +78,12 @@ const LAYERS: readonly Layer[] = [
       {
         id: 'firehose',
         name: 'Amazon Data Firehose',
-        job: 'Streams records into Parquet files in S3.',
+        job: 'Delivers the stream to S3 as compressed JSON lines, partitioned by date and hour.',
       },
       {
         id: 's3',
         name: 'Amazon S3',
-        job: 'The data lake, voice clips, corridor geometry, simulation results and flight recordings.',
-      },
-      {
-        id: 'athena',
-        name: 'AWS Glue and Athena',
-        job: 'SQL over the lake for after-action reports, latency statistics and replays.',
+        job: 'The data lake, simulation results, after-action incident reports and flight recordings.',
       },
     ],
   },
@@ -110,9 +109,13 @@ const LAYERS: readonly Layer[] = [
       {
         id: 'cw',
         name: 'Amazon CloudWatch',
-        job: 'End-to-end latency metric, dashboards and alarms.',
+        job: 'End-to-end alert latency metrics (fast and confirm path), structured logs for every function, and workflow execution logs.',
       },
-      { id: 'xray', name: 'AWS X-Ray', job: 'Traces across API, functions and tables.' },
+      {
+        id: 'xray',
+        name: 'AWS X-Ray',
+        job: 'Traces across functions, workflows and tables.',
+      },
       {
         id: 'cdk',
         name: 'AWS CDK',
@@ -152,7 +155,7 @@ const NODES: readonly DiagramNode[] = [
     y: 330,
     accent: '#7c6cf0',
   },
-  { id: 'cognito', title: 'Cognito', sub: 'guest identity', x: 260, y: 50, accent: '#14b8a6' },
+  { id: 'cognito', title: 'Cognito', sub: 'guests, operators', x: 260, y: 50, accent: '#14b8a6' },
   { id: 'iot', title: 'IoT Core', sub: 'MQTT broker', x: 260, y: 190, accent: '#0e76ff' },
   { id: 'apigw', title: 'API Gateway', sub: 'time, state, ops', x: 260, y: 330, accent: '#14b8a6' },
   { id: 'ddb', title: 'DynamoDB', sub: 'hazard state', x: 500, y: 50, accent: '#7c6cf0' },
@@ -165,7 +168,7 @@ const NODES: readonly DiagramNode[] = [
     y: 330,
     accent: '#f08c00',
   },
-  { id: 's3', title: 'Kinesis · S3', sub: 'lake, Athena', x: 740, y: 50, accent: '#7c6cf0' },
+  { id: 's3', title: 'Kinesis · S3', sub: 'lake, reports', x: 740, y: 50, accent: '#7c6cf0' },
   { id: 'cw', title: 'CloudWatch', sub: 'latency, traces', x: 740, y: 190, accent: '#14b8a6' },
   {
     id: 'sns',
@@ -201,6 +204,16 @@ const EDGES: readonly Edge[] = [
   { id: 'api', d: 'M430 361 C470 361 490 280 520 252', color: '#14b8a6', dur: 2, begin: 0.8 },
 ];
 
+const COUNT_WORDS: Record<number, string> = {
+  18: 'Eighteen',
+  19: 'Nineteen',
+  20: 'Twenty',
+  21: 'Twenty-one',
+  22: 'Twenty-two',
+};
+const SERVICE_COUNT = LAYERS.reduce((n, l) => n + l.services.length, 0);
+const COUNT_TEXT = COUNT_WORDS[SERVICE_COUNT] ?? String(SERVICE_COUNT);
+
 export function AwsStack() {
   const [activeId, setActiveId] = useState('iot');
   const reduce = usePrefersReducedMotion();
@@ -211,7 +224,7 @@ export function AwsStack() {
     const svc = all.find((x) => x.id === key) ?? all[0]!;
     const extra =
       id === 's3'
-        ? ' Telemetry flows through Kinesis and Firehose into S3 as Parquet.'
+        ? ' Telemetry flows through Kinesis and Firehose into S3 as compressed JSON lines.'
         : id === 'location'
           ? ' Polly clips are generated once; the app caches them offline.'
           : '';
@@ -226,7 +239,7 @@ export function AwsStack() {
     <Section id="aws" index={3} label="Built on AWS" tint="lav" labelledBy="aws-title">
       <Reveal>
         <SectionTitle id="aws-title">
-          Twenty services. <span className="text-ink-400">Every one has a real job.</span>
+          {COUNT_TEXT} services. <span className="text-ink-400">Every one has a real job.</span>
         </SectionTitle>
       </Reveal>
       <Reveal className="mt-12">
@@ -370,7 +383,7 @@ export function AwsStack() {
         </div>
       </Reveal>
       <Reveal className="mt-8">
-        <p className="label-caps mb-3 text-ink-400">All twenty services</p>
+        <p className="label-caps mb-3 text-ink-400">All {COUNT_TEXT.toLowerCase()} services</p>
         <div className="flex flex-wrap gap-2" role="list" aria-label="AWS services">
           {LAYERS.flatMap((l) => l.services).map((s) => (
             <button

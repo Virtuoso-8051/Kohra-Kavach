@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 /**
- * The Control Room toolbar (corridor selector, map style toggle, Follow) must lay out cleanly,
+ * The Control Room toolbar (view switch, map style toggle, auto-follow) must lay out cleanly,
  * never overlapping, from tablets up to wide desktops. Screenshots are kept for review.
  */
 const URL = '/control?mock=1&style=blank';
@@ -56,11 +56,12 @@ for (const [width, height] of WIDTHS) {
   });
 }
 
-test('the corridor selector lists the Locality Road and the map names the road', async ({ page }) => {
+test('two views only: the nodal zone and the Yamuna Expressway', async ({ page }) => {
   await page.goto(URL);
-  await expect(page.getByTestId('corridor-zone-street')).toBeVisible();
-  await page.getByTestId('corridor-zone-street').click();
-  await expect(page.getByTestId('control-page')).toHaveAttribute('data-corridor', 'zone-street');
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Locality Road');
+  await expect(page.locator('[data-testid^="corridor-"]')).toHaveCount(0);
+  await expect(page.getByTestId('view-zone')).toBeVisible();
+  await page.getByTestId('view-yamuna').click();
+  await expect(page.getByTestId('control-page')).toHaveAttribute('data-view', 'yamuna');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Nodal officer');
   await expect(page.getByTestId('control-map')).toHaveAttribute('data-ready', 'true');
 });

@@ -83,6 +83,7 @@ export async function handler(event: unknown, context?: Context): Promise<{ resu
     publishFailures: fleet.publishFailures,
     reportsFused: eventIds.length - (outcomes.missing ?? 0),
     reportsSampled: eventIds.length,
+    stoppedByUser: (fleet as Record<string, unknown>).stoppedByUser === true,
   };
   await markRunSucceeded(runsTable, input.runId, resultKey, summary);
   await releaseRunLock(runsTable, 'SCENARIO', input.runId);

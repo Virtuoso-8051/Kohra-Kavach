@@ -26,8 +26,9 @@ async function seekToEnd(page: Page): Promise<void> {
   await expect(page.getByTestId('clock')).toHaveText('3:20');
 }
 
+/** Scoreboard numbers ease to their value; data-value always holds the exact one. */
 const num = async (page: Page, id: string): Promise<number> =>
-  Number(await page.getByTestId(id).innerText());
+  Number(await page.getByTestId(id).getAttribute('data-value'));
 
 test.describe('fog lab', () => {
   test('renders the split screen, plays, and counts crashes without vs with Kavach', async ({
@@ -40,6 +41,15 @@ test.describe('fog lab', () => {
     await expect(page.getByTestId('pane-without')).toContainText('SIMULATED');
     await expect(page.getByTestId('canvas-with').locator('canvas')).toBeVisible();
     await expect(page.getByTestId('canvas-without').locator('canvas')).toBeVisible();
+    // Each side has its synchronized strip map; the film has moved to the home page.
+    await expect(page.getByTestId('map-without')).toBeVisible();
+    await expect(page.getByTestId('map-with')).toBeVisible();
+    await expect(page.getByTestId('map-legend')).toContainText('Warned by Kavach');
+    await expect(page.getByTestId('play-story')).toHaveCount(0);
+    // Playback starts shortly before the truck stops, not in the warm-up.
+    expect(Number(await page.getByTestId('lab-page').getAttribute('data-start'))).toBeGreaterThan(
+      10,
+    );
 
     // Time runs, then the pile-up appears on the left but not on the right.
     await page.getByTestId('rate-4').click();
@@ -48,14 +58,22 @@ test.describe('fog lab', () => {
       .poll(async () => Number(await page.getByTestId('lab-page').getAttribute('data-time')), {
         timeout: 15_000,
       })
-      .toBeGreaterThan(1);
+      .toBeGreaterThan(15);
 
     await seekToEnd(page);
     const without = await num(page, 'without-collisions');
     const withK = await num(page, 'with-collisions');
     expect(without).toBeGreaterThanOrEqual(10);
     expect(withK).toBeLessThanOrEqual(4);
-    expect(await num(page, 'without-chain')).toBeGreaterThan(await num(page, 'with-chain'));
+    expect(await num(page, 'without-involved')).toBeGreaterThan(await num(page, 'with-involved'));
+    // Only the right-hand side warns anyone, and warned drivers reach the queue slower.
+    expect(await num(page, 'without-warned')).toBe(0);
+    expect(await num(page, 'with-warned')).toBeGreaterThan(50);
+    expect(await num(page, 'with-arrival')).toBeLessThan(await num(page, 'without-arrival'));
+    await expect(page.getByTestId('timeline-marks')).toHaveAttribute(
+      'data-without',
+      String(without),
+    );
     await expect(page.getByTestId('headline-text')).toHaveText(`${without - withK} fewer crashes`);
     await expect(page.getByTestId('headline')).toContainText('SIMULATED');
   });
@@ -102,13 +120,114 @@ test.describe('fog lab', () => {
     await page.getByTestId('first-impact').click();
     await expect(page.getByTestId('play-toggle')).toHaveAttribute('aria-label', 'Pause');
     await page.getByTestId('restart').click();
-    await expect.poll(time).toBeLessThan(10);
+    await expect.poll(time).toBeLessThan(20);
+    expect(await time()).toBeGreaterThanOrEqual(13);
 
     await page.getByTestId('camera-orbit').click();
     await expect(page.getByTestId('camera-orbit')).toHaveAttribute('aria-checked', 'true');
-    await page.getByTestId('reveal-fog').check();
-    await page.getByTestId('camera-chase').click();
+    // "See through fog" is on by default; switching it off shows the true fog from the road.
+    const see = page.getByTestId('see-through');
+    await expect(see).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('fog-note-without')).toContainText('Fog thinned for you');
+    await page.getByTestId('camera-drone').click();
+    await see.click();
+    await expect(see).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByTestId('fog-note-without')).toContainText('True fog: 30 m');
     await expect(page.getByTestId('camera-chase')).toHaveAttribute('aria-checked', 'true');
+    await page.getByTestId('rate-8').click();
+    await expect(page.getByTestId('rate-8')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  test('presets, the fog-speed control and the reason for the outcome', async ({ page }) => {
+    await ready(page);
+    const rerun = async () => {
+      await expect(page.getByTestId('lab-page')).toHaveAttribute('data-status', 'running');
+      await expect(page.getByTestId('lab-page')).toHaveAttribute('data-status', 'ready', {
+        timeout: 45_000,
+      });
+    };
+    // Default: dense fog, drivers out-run their sight; the AWS average for the same setting is shown.
+    await expect(page.getByTestId('preset-dense')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('why')).toHaveAttribute('data-tone', 'danger');
+    await expect(page.getByTestId('why-headline')).toHaveText(
+      'At 61 km/h a driver needs 43 m to stop; visibility is 30 m.',
+    );
+    await expect(page.getByTestId('why-mc')).toContainText('17.4');
+    await expect(page.getByTestId('why-mc')).toContainText('1.5');
+
+    // 40 m: still a pile-up without Kavach, and the page says why.
+    await page.getByTestId('slider-visibility').fill('40');
+    await rerun();
+    await expect(page.getByTestId('slider-visibility-value')).toHaveText('40 m');
+    await expect(page.getByTestId('slider-speed-value')).toHaveText('74 km/h');
+    await expect(page.getByTestId('why-headline')).toHaveText(
+      'At 74 km/h a driver needs 58 m to stop; visibility is 40 m.',
+    );
+    await expect(page.getByTestId('why-verdict')).toContainText('18 m short');
+    await expect(page.getByTestId('why-outcome')).toHaveText(
+      'This run: 16 collisions without Kohra Kavach, 4 with.',
+    );
+    await expect(page.getByTestId('why-mc')).toContainText('6.9');
+    await seekToEnd(page);
+    expect(await num(page, 'without-collisions')).toBe(16);
+    expect(await num(page, 'with-collisions')).toBe(4);
+
+    // Careful drivers (the safe speed): they can stop within what they see.
+    await page.getByTestId('slider-speed').fill('1');
+    await rerun();
+    await expect(page.getByTestId('why')).toHaveAttribute('data-tone', 'safe');
+    await expect(page.getByTestId('why-verdict')).toHaveText(
+      'At this speed drivers can stop within what they can see.',
+    );
+    await expect(page.getByTestId('why-mc')).toHaveAttribute('data-grid', 'no');
+    await page.getByTestId('speed-calibrated').click();
+    await rerun();
+    await expect(page.getByTestId('why-mc')).toHaveAttribute('data-grid', 'yes');
+
+    // Light fog preset: nobody crashes, and the page says so.
+    await page.getByTestId('preset-light').click();
+    await rerun();
+    await expect(page.getByTestId('slider-visibility-value')).toHaveText('150 m');
+    await expect(page.getByTestId('why-verdict')).toHaveText(
+      'At this speed drivers can stop within what they can see.',
+    );
+    await expect(page.getByTestId('why-outcome')).toHaveText(
+      'This run: no collisions on either side.',
+    );
+    if (shotDir) {
+      mkdirSync(shotDir, { recursive: true });
+      await page.getByTestId('preset-dense').click();
+      await rerun();
+      await page.setViewportSize({ width: 1920, height: 1080 });
+      await page.getByTestId('play-toggle').click();
+      await page.getByTestId('scrub').fill('45');
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: join(shotDir, 'v5-lab-sim.png') });
+    }
+  });
+
+  test('phone: both sides stack and the controls open as a bottom sheet', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await ready(page);
+    await expect(page.getByTestId('phone-bar')).toBeVisible();
+    await expect(page.getByTestId('controls-sheet')).toHaveAttribute('data-open', 'false');
+    await expect(page.getByTestId('slider-visibility')).not.toBeVisible();
+    await page.getByTestId('open-controls').click();
+    await expect(page.getByTestId('controls-sheet')).toHaveAttribute('data-open', 'true');
+    await expect(page.getByTestId('slider-visibility')).toBeVisible();
+    await page.getByTestId('preset-fog').click();
+    await expect(page.getByTestId('slider-visibility-value')).toHaveText('50 m');
+    await page.getByTestId('close-controls').click();
+    await expect(page.getByTestId('controls-sheet')).toHaveAttribute('data-open', 'false');
+    await expect(page.getByTestId('lab-page')).toHaveAttribute('data-status', 'ready', {
+      timeout: 45_000,
+    });
+    await page.getByTestId('m-play').click();
+    await expect(page.getByTestId('m-play')).toHaveAttribute('aria-label', 'Play');
+    // No horizontal scrolling on a phone.
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+    ).toBe(true);
   });
 
   test('Monte Carlo tab shows the real 16,800-run AWS result, and can recompute in the browser', async ({
@@ -359,55 +478,9 @@ test.describe('fog lab', () => {
     expect(await num(page, 'without-collisions')).toBeGreaterThan(0);
   });
 
-  test('Play the story: one 3D film, captions in order, comparison and AWS closing card', async ({
-    page,
-  }) => {
-    test.setTimeout(120_000);
-    await ready(page);
-    const errors: string[] = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    await page.getByTestId('play-story').click();
-    await expect(page.getByTestId('lab-page')).toHaveAttribute('data-story', 'playing');
-    await expect(page.getByTestId('cinema')).toBeVisible();
-    await expect(page.getByTestId('story-film')).toBeVisible();
-    await expect(page.getByTestId('story-film').locator('canvas')).toHaveCount(1);
-    await expect(page.getByTestId('story-film')).toContainText('SIMULATED');
-    await expect(page.getByTestId('story-caption')).toHaveAttribute('data-caption', 'fog');
-    await expect(page.getByTestId('story-caption')).toContainText('Dense fog');
-    for (const id of ['truck', 'v2v']) {
-      await expect(page.getByTestId('story-caption')).toHaveAttribute('data-caption', id, {
-        timeout: 20_000,
-      });
-    }
-    if (shotDir) {
-      mkdirSync(shotDir, { recursive: true });
-      await page.setViewportSize({ width: 1920, height: 1080 });
-      await page.waitForTimeout(1500);
-      await page.screenshot({ path: join(shotDir, 'v4-story-v2v.png') });
-    }
-    await expect(page.getByTestId('story-caption')).toHaveAttribute('data-caption', 'aerial', {
-      timeout: 25_000,
-    });
-    await page.waitForTimeout(2500);
-    await expect(page.getByTestId('film-card-you')).toBeVisible();
-    await expect(page.getByTestId('film-card-segment')).toContainText('Visibility');
-    if (shotDir) await page.screenshot({ path: join(shotDir, 'v4-story-aerial.png') });
-    await expect(page.getByTestId('story-caption')).toHaveAttribute('data-caption', 'compare', {
-      timeout: 25_000,
-    });
-    await expect(page.getByTestId('film-compare-with')).toBeVisible();
-    await expect(page.getByTestId('story-result')).toBeVisible({ timeout: 25_000 });
-    await expect(page.getByTestId('story-aws')).toContainText('AWS Monte Carlo');
-    if (shotDir) await page.screenshot({ path: join(shotDir, 'v4-story-result.png') });
-    expect(errors).toEqual([]);
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('lab-page')).toHaveAttribute('data-story', 'off');
-    await expect(page.getByTestId('cinema')).toHaveCount(0);
-  });
-
   test('crashes avoided counter and camera presets', async ({ page }) => {
     await ready(page);
-    for (const id of ['flyin', 'chase', 'overhead', 'orbit']) {
+    for (const id of ['chase', 'overhead', 'orbit', 'drone']) {
       await page.getByTestId(`camera-${id}`).click();
       await expect(page.getByTestId(`camera-${id}`)).toHaveAttribute('aria-checked', 'true');
     }

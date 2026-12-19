@@ -1,7 +1,8 @@
 /**
- * Road choice before Start: a chip "Road: Automatic · <nearest> ▾" that opens the list of mapped
- * Kohra Kavach roads. Automatic (the default) follows the road I am on and switches during the
- * journey; a fixed road is used as chosen. Nothing is chosen silently.
+ * Road choice before Start: a chip "Road: Automatic · <nearest> ▾" that opens the list of road
+ * choices (roadOptions.ts): Automatic (the default) follows the road I am on and switches during the
+ * journey; a nodal zone covers every street of the zone (followed street by street); the demo road is
+ * used as chosen. Nothing is chosen silently.
  */
 import { Check, ChevronDown, Route } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -10,6 +11,7 @@ import { loadCorridorIndex } from '../../lib/corridors';
 import type { Lang } from '../../lib/i18n';
 import { selectCorridor, useLiveStore } from '../../live/session';
 import { useLiveSettings } from '../../live/settings';
+import { useRoadOptions } from './roadOptions';
 import { Sheet } from './Sheet';
 import { ds } from './strings';
 
@@ -27,16 +29,13 @@ export function RoadChip({ lang, disabled }: { lang: Lang; disabled?: boolean })
       .then((i) => useLiveStore.setState({ index: i, indexError: null }))
       .catch(() => undefined);
   }, [index]);
-  const name = (id: string) => {
-    const e = index?.find((x) => x.id === id);
-    return e ? (lang === 'hi' && e.nameHi ? e.nameHi : e.name) : id;
-  };
+  const { options, choiceName, roadName } = useRoadOptions(lang);
   const label =
     choice === 'auto'
       ? corridor
-        ? ds(lang, 'roadAutoNamed', { name: name(corridor.id) })
+        ? ds(lang, 'roadAutoNamed', { name: roadName(corridor) })
         : ds(lang, 'roadAuto')
-      : name(choice);
+      : choiceName(choice);
 
   const choose = (id: string) => {
     setSettings({ corridor: id });
@@ -44,10 +43,6 @@ export function RoadChip({ lang, disabled }: { lang: Lang; disabled?: boolean })
     setOpen(false);
   };
 
-  const options = [
-    { id: 'auto', title: ds(lang, 'roadAuto'), sub: ds(lang, 'roadAutoHelp') },
-    ...(index ?? []).map((e) => ({ id: e.id, title: name(e.id), sub: e.id })),
-  ];
   return (
     <>
       <button

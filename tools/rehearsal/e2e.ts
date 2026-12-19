@@ -74,7 +74,11 @@ async function main(): Promise<void> {
   try {
     const gotF = collect(follower);
     const gotO = collect(opp);
-    const bandTopics = (c: typeof cw) => Array.from({ length: lastBand(c) + 1 }, (_, b) => [topics.rep(corridor.id, c.id, b), topics.haz(corridor.id, c.id, b)]).flat();
+    // Only the bands the runs use (+1): IoT Core allows 50 subscriptions per connection, so a long
+    // corridor (e.g. 165 km = 83 bands x rep+haz) cannot be subscribed whole.
+    const usedBands = bandOf(Math.max(...chainages)) + 1;
+    const bandTopics = (c: typeof cw) =>
+      Array.from({ length: Math.min(lastBand(c), usedBands, 20) + 1 }, (_, b) => [topics.rep(corridor.id, c.id, b), topics.haz(corridor.id, c.id, b)]).flat();
     await subscribeAll(follower, [...bandTopics(cw), topics.flow(corridor.id, cw.id)]);
     await subscribeAll(opp, bandTopics(opposite));
 

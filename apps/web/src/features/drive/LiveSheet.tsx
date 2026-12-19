@@ -5,6 +5,7 @@ import type { WakeLockState } from '../../lib/hooks';
 import { t, type Lang } from '../../lib/i18n';
 import { allGreen } from '../../live/preflight';
 import { selectCorridor, useLiveStore } from '../../live/session';
+import { useRoadOptions } from './roadOptions';
 import { useSensorStore } from '../../live/sensorHub';
 import { useLiveSettings, type LiveSettings } from '../../live/settings';
 import { PreflightList, usePreflightRows } from '../live/PreflightPanel';
@@ -92,6 +93,7 @@ export function LiveSheet({
   const settings = useLiveSettings();
   const index = useLiveStore((s) => s.index);
   const corridor = useLiveStore((s) => s.corridor);
+  const roads = useRoadOptions(lang);
   const corridorError = useLiveStore((s) => s.corridorError ?? s.indexError);
   const error = useLiveStore((s) => s.error);
   const phase = useLiveStore((s) => s.phase);
@@ -151,13 +153,14 @@ export function LiveSheet({
         name="corridor"
         value={settings.corridor}
         onChange={(v) => settings.set({ corridor: v })}
-        options={[
-          {
-            value: 'auto',
-            label: `Nearest${corridor && settings.corridor === 'auto' ? ` (${corridor.name})` : ''}`,
-          },
-          ...(index ?? []).map((e) => ({ value: e.id, label: e.name })),
-        ]}
+        options={roads.testOptions.map((o) =>
+          o.id === 'auto'
+            ? {
+                value: 'auto',
+                label: `${o.title}${corridor && settings.corridor === 'auto' ? ` (${roads.roadName(corridor)})` : ''}`,
+              }
+            : { value: o.id, label: o.title },
+        )}
       />
       {corridorError && <p className="mb-3 text-[14px] text-d-critical">{corridorError}</p>}
       <Choice

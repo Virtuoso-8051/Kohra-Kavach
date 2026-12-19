@@ -323,6 +323,41 @@ export const FUSION_PARAMS = defineParams('fusion', {
     range: [1, 1000],
     provenance: { kind: 'ENGINEERING', ref: DESIGN, note: 'A detector emits at most a few events per minute; 30 only stops floods.' },
   },
+  accidentMinStoppedVehicles: {
+    value: 3,
+    unit: '1',
+    description:
+      'Suspected-accident rule (incident workflow): at least this many reporting vehicles are still stopped at the same hazard (members not seen moving again).',
+    range: [2, 20],
+    provenance: {
+      kind: 'ENGINEERING',
+      ref: 'Kohra Kavach design choice (suspected-accident rule)',
+      note: 'Design choice, not calibrated: one stopped vehicle is usually a breakdown or a cautious driver; three or more vehicles standing still at the same spot of a carriageway in fog is the signature of a collision or pile-up. Phones cannot sense an impact, so this only raises a SUSPECTED accident for a human to confirm.',
+    },
+  },
+  accidentStationaryS: {
+    value: 60,
+    unit: 's',
+    description: 'Suspected-accident rule: the hazard has existed (with its vehicles still stopped) for at least this long.',
+    range: [10, 1800],
+    provenance: {
+      kind: 'ENGINEERING',
+      ref: 'Kohra Kavach design choice (suspected-accident rule)',
+      note: 'Design choice, not calibrated: fog slow-downs and short stops resolve within a minute on an access-controlled expressway; a stop that lasts longer needs attention. Known false positive: long signal phases on urban streets.',
+    },
+  },
+  accidentAckTimeoutS: {
+    value: 90,
+    unit: 's',
+    description:
+      'After a suspected-accident email, the nodal officer has this long to acknowledge before the emergency-services dispatch request is sent automatically.',
+    range: [10, 1800],
+    provenance: {
+      kind: 'ENGINEERING',
+      ref: 'Kohra Kavach design choice (suspected-accident rule)',
+      note: 'Design choice: long enough to read the email and look at the live map, short enough that a missed email does not delay help; the request goes out either way.',
+    },
+  },
 });
 
 export type FusionParams = ReturnType<typeof fusionParams>;

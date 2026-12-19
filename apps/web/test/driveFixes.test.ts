@@ -34,7 +34,7 @@ const read = (id: string): Corridor =>
       readFileSync(new URL(`../../../data/corridors/${id}.json`, import.meta.url), 'utf8'),
     ),
   );
-const corridors = new Map(['test-highway-a', 'test-highway-b', 'zone-street'].map((id) => [id, read(id)]));
+const corridors = new Map(['test-highway-a', 'test-highway-b'].map((id) => [id, read(id)]));
 // test-highway-a first: the old box tie-break (index order) then picks it for a test-highway-b start.
 const entries: CorridorIndexEntry[] = [...corridors.values()].map((c) => ({
   id: c.id,
@@ -77,8 +77,8 @@ describe('start corridor by road distance', () => {
       nearestCorridor(entries, lat, lon)?.entry.id,
     );
     // An explicit choice is never overridden.
-    expect(await resolveStartCorridorId('zone-street', entries, { lat, lon }, load)).toBe(
-      'zone-street',
+    expect(await resolveStartCorridorId('test-highway-a', entries, { lat, lon }, load)).toBe(
+      'test-highway-a',
     );
   });
 });
@@ -138,7 +138,7 @@ describe('Stop and leaving Drive', () => {
   });
 
   it('leaving Drive clears the destination and route', async () => {
-    await navigateTo({ label: 'Town', lat: 24.8, lon: 85.0 } as never);
+    await navigateTo({ label: 'Test Town', lat: 24.8, lon: 85.0 } as never);
     expect(useNavStore.getState().destination).not.toBeNull();
     resetDriveStore();
     const s = useNavStore.getState();

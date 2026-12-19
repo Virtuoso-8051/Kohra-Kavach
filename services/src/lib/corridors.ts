@@ -5,21 +5,46 @@
  * KkFunction copies that directory next to each bundle (/var/task/corridors/), and tests read the
  * repository copy, so adding a corridor file is all it takes and the catalogue never drifts.
  *
+ * Nodal zones (data/zones, tools/corridor/zone.ts) add hundreds of street corridors (ids like
+ * "z1-s0042"). They are NOT in the catalogue above (no per-street fog run, tick sweep or state query):
+ * KkFunction copies data/zones next to each bundle too (/var/task/zones/), and corridorById expands a
+ * zone's streets lazily, once per execution environment, the first time a street id is asked for.
+ * The fusion tick and GET /v1/state reach the streets that have live hazards through the active-street
+ * register (lib/zone-active.ts).
+ *
  * CorridorSummary / CorridorList are built from the core Corridor contract. They belong in
  * packages/core/src/protocol/api.ts so the web app can share them (proposed to the lead).
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { z } from 'zod';
-import { loadCorridor } from '@kk/core/geo';
+import { loadCorridor, loadZoneManifest, zoneStreetCorridors } from '@kk/core/geo';
+import type { ZoneManifest } from '@kk/core/geo';
 import { Carriageway, Corridor } from '@kk/core/protocol';
 
 /** Directory name of the corridor files inside a Lambda bundle (infra/lib/kk-function.ts copies them). */
 export const BUNDLED_CORRIDORS_DIR = 'corridors';
+/** Directory name of the nodal-zone files inside a Lambda bundle. */
+export const BUNDLED_ZONES_DIR = 'zones';
 
 /** Bundle copy when deployed (next to index.mjs), else the repository's data/corridors (tests, tsx). */
 export function corridorDir(): URL {
   const bundled = new URL(`./${BUNDLED_CORRIDORS_DIR}/`, import.meta.url);
   return existsSync(bundled) ? bundled : new URL('../../../data/corridors/', import.meta.url);
+}
+
+/** Bundle copy of data/zones when deployed, else the repository's data/zones (may not exist). */
+export function zonesDir(): URL {
+  const bundled = new URL(`./${BUNDLED_ZONES_DIR}/`, import.meta.url);
+  return existsSync(bundled) ? bundled : new URL('../../../data/zones/', import.meta.url);
+}
+
+/** Every zone file (<zone>.json, streets included) in `dir`, validated; [] when the directory does not exist. */
+export function loadZoneDir(dir: URL): ZoneManifest[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((f) => f.endsWith('.json'))
+    .sort()
+    .map((f) => loadZoneManifest(readFileSync(new URL(f, dir), 'utf8')));
 }
 
 /** Every *.json corridor in `dir`, validated, sorted by file name (throws naming a bad file). */
@@ -74,8 +99,37 @@ export const CORRIDORS: readonly CorridorSummary[] = CORRIDOR_GEOMETRY.map((c) =
   attribution: c.source.attribution,
 }));
 
+/** Nodal zones (validated at cold start; street corridors are expanded only on first use). */
+export const ZONES: readonly ZoneManifest[] = loadZoneDir(zonesDir());
+
+const PRIMARY_BY_ID = new Map(CORRIDOR_GEOMETRY.map((c) => [c.id, c]));
+/** zone street id -> zone id (from the manifests, so an unknown id never triggers a file read). */
+const ZONE_OF_STREET = new Map<string, string>();
+for (const z of ZONES) for (const id of z.corridorIds) if (!PRIMARY_BY_ID.has(id)) ZONE_OF_STREET.set(id, z.id);
+const zoneStreets = new Map<string, Map<string, Corridor>>();
+
+/** The street corridors of one zone, expanded from its `streets` on first use. */
+export function zoneStreetGeometry(zoneId: string): ReadonlyMap<string, Corridor> {
+  let streets = zoneStreets.get(zoneId);
+  if (!streets) {
+    const zone = ZONES.find((z) => z.id === zoneId);
+    streets = new Map(zone ? zoneStreetCorridors(zone).map((c) => [c.id, c]) : []);
+    zoneStreets.set(zoneId, streets);
+  }
+  return streets;
+}
+
+/** True for a generated street of a nodal zone (not a catalogued road). */
+export function isZoneStreet(id: string): boolean {
+  return ZONE_OF_STREET.has(id);
+}
+
+/** Corridor geometry by id: catalogued roads first, then nodal-zone streets (lazy). */
 export function corridorById(id: string): Corridor | undefined {
-  return CORRIDOR_GEOMETRY.find((c) => c.id === id);
+  const primary = PRIMARY_BY_ID.get(id);
+  if (primary) return primary;
+  const zoneId = ZONE_OF_STREET.get(id);
+  return zoneId ? zoneStreetGeometry(zoneId).get(id) : undefined;
 }
 
 /** Every (corridor, carriageway) pair, in catalogue order. */

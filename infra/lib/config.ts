@@ -19,6 +19,7 @@ export const STACK_IDS = {
   api: 'KkApi',
   pipeline: 'KkPipeline',
   workflows: 'KkWorkflows',
+  incidents: 'KkIncidents',
 } as const;
 
 /** S3 key prefix of flight-recorder chunks (plan §6.11); the Lambda receives it as RECORDINGS_PREFIX. */
@@ -41,6 +42,8 @@ export interface KkConfig {
   demoKeySha256?: string;
   /** Account Lambda concurrency quota (Service Quotas L-B99A9384); sizes the Distributed Map. */
   lambdaConcurrencyQuota: number;
+  /** Email addresses subscribed to the incident alert topic (each confirms its SNS subscription). */
+  alertEmails: string[];
 }
 
 export function readConfig(app: App): KkConfig {
@@ -51,6 +54,7 @@ export function readConfig(app: App): KkConfig {
     mapReferers: contextList(app, 'kk:mapReferers', /^[\w!$&()*+,./:;=?@`-]{1,253}$/),
     ...optionalDemoKey(app),
     lambdaConcurrencyQuota: optionalPositiveInt(app, 'kk:lambdaConcurrencyQuota', 10),
+    alertEmails: optionalList(app, 'kk:alertEmails', /^[^\s@]{1,64}@[a-z0-9.-]{1,190}\.[a-z]{2,}$/i),
   };
 }
 
@@ -85,6 +89,13 @@ function contextList(app: App, key: string, pattern: RegExp): string[] {
     throw new Error(`cdk.json context "${key}" must be a non-empty list of strings matching ${pattern}`);
   }
   return value as string[];
+}
+
+function optionalList(app: App, key: string, pattern: RegExp): string[] {
+  const value: unknown = app.node.tryGetContext(key);
+  if (value === undefined || value === null || value === '') return [];
+  if (Array.isArray(value) && value.length === 0) return []; // empty on purpose: recipients come from infra/private
+  return contextList(app, key, pattern);
 }
 
 function optionalDemoKey(app: App): { demoKeySha256?: string } {

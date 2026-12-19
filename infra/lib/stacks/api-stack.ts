@@ -1,10 +1,12 @@
 /**
  * KkApi: public HTTP API (/v1) with one least-privilege Lambda per route. CORS allows only the
- * Amplify web origin and local dev servers; the stage is throttled (plan §9).
+ * Amplify web origin and local dev servers; the stage is throttled (plan §9). Operator routes use a
+ * Cognito User Pool JWT authorizer (KkIncidents).
  */
 import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
 import { AccessLogFormat } from 'aws-cdk-lib/aws-apigateway';
 import { CfnStage, CorsHttpMethod, HttpApi, HttpMethod, HttpStage, LogGroupLogDestination } from 'aws-cdk-lib/aws-apigatewayv2';
+import { HttpUserPoolAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
@@ -13,11 +15,13 @@ import { RECORDINGS_PREFIX } from '../config.js';
 import { KkFunction } from '../kk-function.js';
 import { acknowledge } from '../nag.js';
 import type { DataStack } from './data-stack.js';
+import type { IncidentsStack } from './incidents-stack.js';
 import type { WorkflowsStack } from './workflows-stack.js';
 
 export interface ApiStackProps extends StackProps {
   data: DataStack;
   workflows: WorkflowsStack;
+  incidents: IncidentsStack;
   /** Amplify branch URL (CORS origin). */
   webOrigin: string;
   devOrigins: string[];
@@ -146,9 +150,26 @@ export class ApiStack extends Stack {
       ['/v1/scenarios', HttpMethod.POST, wf.startScenario],
       ['/v1/runs/{runId}', HttpMethod.GET, wf.runStatus],
       ['/v1/runs/{runId}/result', HttpMethod.GET, wf.runResult],
+      ['/v1/runs/{runId}/stop', HttpMethod.POST, wf.stopRun],
     );
-    for (const [path, method, fn] of routes) {
-      const added = api.addRoutes({ path, methods: [method], integration: new HttpLambdaIntegration(`${fn.node.id}Integration`, fn.fn) });
+    const inc = props.incidents;
+    routes.push(['/v1/incidents', HttpMethod.GET, inc.listIncidents]);
+    // Operator routes: Cognito JWT (ID token, audience = the web client); the handler also requires the "operators" group.
+    const operatorAuth = new HttpUserPoolAuthorizer('OperatorAuthorizer', inc.userPool, {
+      userPoolClients: [inc.userPoolClient],
+      authorizerName: 'operators',
+    });
+    const operatorRoutes: Array<[string, HttpMethod, KkFunction]> = [['/v1/incidents/{id}/ack', HttpMethod.POST, inc.ackIncident]];
+    for (const [path, method, fn, authorizer] of [
+      ...routes.map((r) => [...r, undefined] as const),
+      ...operatorRoutes.map((r) => [...r, operatorAuth] as const),
+    ]) {
+      const added = api.addRoutes({
+        path,
+        methods: [method],
+        integration: new HttpLambdaIntegration(`${fn.node.id}Integration`, fn.fn),
+        ...(authorizer ? { authorizer } : {}),
+      });
       // Route settings name routes by key, so the stage must be updated after the routes exist.
       for (const r of added) stage.node.addDependency(r);
     }
@@ -156,7 +177,7 @@ export class ApiStack extends Stack {
     acknowledge(api, {
       id: 'AwsSolutions-APIG4',
       reason:
-        'Anonymous by design (drivers have no accounts, plan §10): read-only clock/corridors/state/run status, short-lived presigned uploads, and the two compute routes (Monte Carlo, Ghost Fleet), which are throttled to 2 requests/minute per route, allow one active run per kind, and can require a demo key header. Abuse is bounded by throttling, strict input validation and signed S3 policies. Operator routes will get a JWT authorizer (plan §9).',
+        'Anonymous by design (drivers have no accounts, plan §10): read-only clock/corridors/state/run status, short-lived presigned uploads, and the two compute routes (Monte Carlo, Ghost Fleet) plus the Ghost Fleet stop route (it can only end a run early), which are throttled to 2 requests/minute per route, allow one active run per kind, and can require a demo key header, plus the read-only incident list. Abuse is bounded by throttling, strict input validation and signed S3 policies. The operator route (POST /v1/incidents/{id}/ack) has a Cognito JWT authorizer (plan §9).',
     });
 
     this.apiBaseUrl = api.apiEndpoint;

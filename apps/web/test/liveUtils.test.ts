@@ -116,7 +116,7 @@ describe('corridor selection', () => {
   const entries = [
     {
       id: 'test-highway-b',
-      name: 'City',
+      name: 'Test Highway B',
       bbox: [85.10899, 25.523245, 85.127969, 25.579499] as [number, number, number, number],
       carriageways: [],
     },
@@ -165,7 +165,7 @@ describe('pre-flight', () => {
     storage: { usageB: 1e6, quotaB: 2e9 },
     battery: { level: 0.8, charging: false },
     wake: 'held',
-    road: { name: 'City', distanceM: 6 },
+    road: { name: 'Test Highway B', distanceM: 6 },
   };
   it('the real phone numbers are all green', () => {
     expect(allGreen(evaluatePreflight(green))).toBe(true);

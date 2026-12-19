@@ -2,7 +2,7 @@
  * Shared playback clock of the split screen: both 3D views and the controls read the same time.
  * Not React state: the scene updates once per animation frame, the UI re-renders at ~10 Hz.
  */
-export const PLAYBACK_RATES = [1, 2, 4] as const;
+export const PLAYBACK_RATES = [1, 2, 4, 8] as const;
 export type PlaybackRate = (typeof PLAYBACK_RATES)[number];
 
 type Listener = () => void;

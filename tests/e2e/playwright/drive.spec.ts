@@ -67,12 +67,15 @@ test.describe('drive mode (map-first, idle)', () => {
     await expect(chip).toContainText('Automatic');
     await chip.click();
     const sheet = page.getByTestId('road-sheet');
-    for (const id of ['auto', 'test-highway-a', 'test-highway-b', 'zone-street', 'yamuna-exp'])
+    // Automatic, the nodal zone (every street of it) and the demo road; never single zone streets.
+    for (const id of ['auto', 'nodal-zone-1', 'yamuna-exp'])
       await expect(page.getByTestId(`road-option-${id}`)).toBeVisible();
-    await page.getByTestId('road-option-test-highway-a').click();
+    await expect(page.getByTestId('road-option-test-highway-a')).toHaveCount(0);
+    await expect(page.getByTestId('road-option-z1-s0001')).toHaveCount(0);
+    await page.getByTestId('road-option-nodal-zone-1').click();
     await expect(sheet).toHaveCount(0);
-    await expect(chip).toHaveAttribute('data-choice', 'test-highway-a');
-    await expect(chip).toContainText('Highway A');
+    await expect(chip).toHaveAttribute('data-choice', 'nodal-zone-1');
+    await expect(chip).toContainText('Nodal Zone 1');
     await chip.click();
     await page.getByTestId('road-option-auto').click();
     await expect(chip).toHaveAttribute('data-choice', 'auto');

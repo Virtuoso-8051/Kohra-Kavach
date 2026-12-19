@@ -7,3 +7,4 @@ export * from './matcher.js';
 export * from './osm.js';
 export * from './build.js';
 export * from './geojson.js';
+export * from './zone.js';

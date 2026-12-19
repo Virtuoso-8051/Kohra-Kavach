@@ -24,6 +24,9 @@ const ESM_REQUIRE_BANNER = "import { createRequire } from 'module';const require
 /** Committed corridor geometry, copied into every bundle as corridors/ (services/src/lib/corridors.ts). */
 export const CORRIDORS_SOURCE_DIR = path.join(REPO_ROOT, 'data', 'corridors');
 export const BUNDLED_CORRIDORS_DIR = 'corridors';
+/** Nodal zones (manifest + one streets file per zone, ~140 kB), copied as zones/ and read lazily. */
+export const ZONES_SOURCE_DIR = path.join(REPO_ROOT, 'data', 'zones');
+export const BUNDLED_ZONES_DIR = 'zones';
 
 /**
  * Shell command (cmd on Windows, bash elsewhere) that copies data/corridors/*.json into the bundle
@@ -34,6 +37,14 @@ export function copyCorridorsCommand(outputDir: string): string {
     "const f=require('fs'),p=require('path');const[s,d]=process.argv.slice(1);f.mkdirSync(d,{recursive:true});" +
     "for(const n of f.readdirSync(s))if(n.endsWith('.json'))f.copyFileSync(p.join(s,n),p.join(d,n))";
   return `node -e "${script}" "${CORRIDORS_SOURCE_DIR}" "${path.join(outputDir, BUNDLED_CORRIDORS_DIR)}"`;
+}
+
+/** Same for data/zones (one <zone>.json per nodal zone, every street included); a missing directory copies nothing. */
+export function copyZonesCommand(outputDir: string): string {
+  const script =
+    "const f=require('fs'),p=require('path');const[s,d]=process.argv.slice(1);if(f.existsSync(s)){f.mkdirSync(d,{recursive:true});" +
+    "for(const n of f.readdirSync(s))if(n.endsWith('.json')||n.endsWith('.geojson'))f.copyFileSync(p.join(s,n),p.join(d,n))}";
+  return `node -e "${script}" "${ZONES_SOURCE_DIR}" "${path.join(outputDir, BUNDLED_ZONES_DIR)}"`;
 }
 
 export interface KkFunctionProps {
@@ -96,11 +107,12 @@ export class KkFunction extends Construct {
         externalModules: [],
         banner: ESM_REQUIRE_BANNER,
         forceDockerBundling: false,
-        // Every function gets the corridor catalogue as plain files (a few tens of kB), read at cold start.
+        // Every function gets the corridor catalogue as plain files (a few tens of kB), read at cold start,
+        // and the nodal zones (street geometry read only when a zone street is first asked for).
         commandHooks: {
           beforeBundling: () => [],
           beforeInstall: () => [],
-          afterBundling: (_inputDir: string, outputDir: string) => [copyCorridorsCommand(outputDir)],
+          afterBundling: (_inputDir: string, outputDir: string) => [copyCorridorsCommand(outputDir), copyZonesCommand(outputDir)],
         },
       },
     });

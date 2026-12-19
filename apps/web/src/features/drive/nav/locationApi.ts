@@ -116,7 +116,7 @@ export async function suggestPlaces(
     {
       QueryText: q.slice(0, 200),
       MaxResults: 6,
-      // Bias (not filter) to where the user is; City when the position is still unknown.
+      // Bias (not filter) to where the user is; the field-test area when the position is still unknown.
       BiasPosition: bias ? [bias.lon, bias.lat] : [85.1376, 25.5941],
       Filter: { IncludeCountries: ['IND'] },
       Language: lang,
@@ -202,7 +202,7 @@ export interface NavRoute {
   distanceM: number;
   durationS: number;
   steps: NavStep[];
-  /** Major roads on the route, e.g. ["Highway A"]. */
+  /** Major roads on the route, e.g. ["NH-48"]. */
   roads: string[];
 }
 
