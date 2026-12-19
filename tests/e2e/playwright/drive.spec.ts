@@ -1,123 +1,81 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 
+/**
+ * Drive mode v3 idle screen: map-first, always live (no Demo/Live switch), glass overlays with one
+ * big Start. The live drive itself (mock GPS, telemetry, alerts) is in live.spec.ts.
+ */
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-/** Records every distinct hazard level shown, in order, from the first moment of the page. */
-async function recordLevels(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const seen: string[] = [];
-    (window as unknown as { __levels: string[] }).__levels = seen;
-    const sample = () => {
-      const level = document
-        .querySelector('[data-testid="hazard-card"]')
-        ?.getAttribute('data-level');
-      const state = document
-        .querySelector('[data-testid="hazard-card"]')
-        ?.getAttribute('data-state');
-      if (state === 'running' && level && seen[seen.length - 1] !== level) seen.push(level);
-    };
-    new MutationObserver(sample).observe(document, {
-      subtree: true,
-      attributes: true,
-      childList: true,
-      attributeFilter: ['data-level', 'data-state'],
-    });
-  });
-}
+test.describe('drive mode (map-first, idle)', () => {
+  test('the map fills the screen, with one huge Start and no demo entry', async ({ page }) => {
+    await page.goto('/drive?transport=loopback');
+    const map = page.getByTestId('drive-map');
+    await expect(map).toBeVisible();
+    const box = await map.boundingBox();
+    expect(box?.width).toBe(390);
+    expect(box?.height).toBe(844);
+    await expect(map).toHaveAttribute('data-ready', 'yes', { timeout: 15_000 });
 
-test.describe('drive mode (demo feed)', () => {
-  test('idle screen is glanceable with one huge Start button', async ({ page }) => {
-    await page.goto('/drive');
-    await expect(page.getByTestId('drive-start')).toBeVisible();
-    const box = await page.getByTestId('drive-start').boundingBox();
-    expect(box?.height ?? 0).toBeGreaterThanOrEqual(72);
-    await expect(page.getByTestId('demo-badge')).toBeVisible();
+    const start = page.getByTestId('drive-start');
+    await expect(start).toBeVisible();
+    await expect(start).toContainText('Check phone and start');
+    expect((await start.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(72);
+
+    await expect(page.getByTestId('source-toggle')).toHaveCount(0);
+    await expect(page.getByTestId('source-demo')).toHaveCount(0);
+    await expect(page.getByTestId('demo-badge')).toHaveCount(0);
+    await expect(page.getByTestId('live-badge')).toBeVisible();
+
+    // Speed lives in the bottom strip (no giant speedometer); no fog data before the drive.
+    await expect(page.getByTestId('drive-strip')).toBeVisible();
     await expect(page.getByTestId('speed-value')).toHaveText('0');
-    // Safe speed is shown before anything starts (60 m of demo fog).
-    await expect(page.getByTestId('safe-speed-kmh')).toHaveText('60');
+    await expect(page.getByTestId('safe-speed-kmh')).toHaveText('–');
     const fontSize = await page
       .getByTestId('speed-value')
       .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
-    expect(fontSize).toBeGreaterThanOrEqual(96);
+    expect(fontSize).toBeGreaterThanOrEqual(44);
+    expect(fontSize).toBeLessThan(96);
+    if (process.env.KK_SHOT_DIR) {
+      mkdirSync(process.env.KK_SHOT_DIR, { recursive: true });
+      await page.waitForTimeout(800);
+      await page.screenshot({ path: join(process.env.KK_SHOT_DIR, 'v3-drive-phone-idle.png') });
+    }
   });
 
-  test('idle copy follows the chosen mode, with no stale "next build" text', async ({ page }) => {
-    await page.goto('/drive');
+  test('idle banner explains the live drive with role and road', async ({ page }) => {
+    await page.goto('/drive?transport=loopback');
     const card = page.getByTestId('hazard-card');
-    await expect(card).toContainText('Scripted demo on the Yamuna Expressway (no real sensors).');
-    await expect(card).not.toContainText('next build');
-    await page.getByTestId('source-live').click();
+    await expect(card).toHaveAttribute('data-state', 'idle');
     await expect(card).toContainText(
       'Live mode: real GPS and motion. Tap Check phone and start. Recording starts automatically.',
     );
     await expect(page.getByTestId('idle-live-meta')).toContainText('Role:');
-    await expect(card).not.toContainText('next build');
-    await expect(card).not.toContainText('scripted demo drive');
+    await expect(card).not.toContainText('Scripted demo');
   });
 
-  test('the demo drive goes through every alert level and finishes', async ({ page }) => {
-    await recordLevels(page);
-    await page.goto('/drive?speed=10');
+  test('Start opens the pre-flight sheet with mode and role choices', async ({ page }) => {
+    await page.goto('/drive?transport=loopback');
     await page.getByTestId('drive-start').click();
-    await expect(page.getByTestId('drive-stop')).toBeVisible();
-    await expect(page.getByTestId('hazard-card')).toHaveAttribute('data-state', 'finished', {
-      timeout: 45_000,
-    });
-    const levels = await page.evaluate(
-      () => (window as unknown as { __levels: string[] }).__levels,
-    );
-    const order = ['ADVISORY', 'WARNING', 'CRITICAL'].map((l) => levels.indexOf(l));
-    expect(order.every((i) => i >= 0)).toBe(true);
-    expect(order).toEqual([...order].sort((a, b) => a - b));
-    await expect(page.getByTestId('hazard-card')).toContainText('Demo complete');
-    await expect(page.getByTestId('drive-start')).toContainText('Run the demo again');
-  });
-
-  test('WARNING shows the distance, the queue speed and "Why this alert?"', async ({ page }) => {
-    await page.goto('/drive?speed=3');
-    await page.getByTestId('drive-start').click();
-    const card = page.getByTestId('hazard-card');
-    await expect(card).toHaveAttribute('data-level', 'WARNING', { timeout: 40_000 });
-    await expect(page.getByTestId('hazard-distance')).toBeVisible();
-    await expect(page.getByTestId('queue-line')).toContainText('Queue moving towards you');
-    await page.getByTestId('why-button').click();
-    const sheet = page.getByRole('dialog', { name: 'Why this alert?' });
+    const sheet = page.getByTestId('live-sheet');
     await expect(sheet).toBeVisible();
-    await expect(sheet).toContainText('D(v) = v');
-    await expect(sheet).toContainText('t* = gap / (v - w)');
+    for (const id of ['mode-FIELD', 'mode-WALKING', 'mode-NORMAL', 'role-LEAD', 'role-FOLLOWER'])
+      await expect(page.getByTestId(id)).toBeAttached();
     await page.keyboard.press('Escape');
     await expect(sheet).toHaveCount(0);
   });
 
-  test('CRITICAL shows the red edge', async ({ page }) => {
-    await page.goto('/drive?speed=6');
-    await page.getByTestId('drive-start').click();
-    await expect(page.getByTestId('hazard-card')).toHaveAttribute('data-level', 'CRITICAL', {
-      timeout: 40_000,
-    });
-    await expect(page.getByTestId('critical-edge')).toBeVisible();
-    await expect(page.getByTestId('announce')).toContainText('Brake now');
-  });
-
-  test('Stop returns to the idle screen', async ({ page }) => {
-    await page.goto('/drive?speed=2');
-    await page.getByTestId('drive-start').click();
-    await page.getByTestId('drive-stop').click();
-    await expect(page.getByTestId('drive-start')).toBeVisible();
-    await expect(page.getByTestId('hazard-card')).toHaveAttribute('data-state', 'idle');
-  });
-
   test('language toggle switches the driver text to Hindi', async ({ page }) => {
-    await page.goto('/drive');
+    await page.goto('/drive?transport=loopback');
     await page.getByTestId('lang-hi').click();
-    await expect(page.getByTestId('drive-start')).toContainText('डेमो ड्राइव शुरू करें');
-    await expect(page.getByTestId('source-live')).toContainText('लाइव');
+    await expect(page.getByTestId('drive-start')).toContainText('फ़ोन जाँचें और शुरू करें');
     await page.getByTestId('lang-en').click();
-    await expect(page.getByTestId('drive-start')).toContainText('Start demo drive');
+    await expect(page.getByTestId('drive-start')).toContainText('Check phone and start');
   });
 
   test('the palette button switches to the night palette and back to day', async ({ page }) => {
-    await page.goto('/drive');
+    await page.goto('/drive?transport=loopback');
     const root = page.getByTestId('drive-root');
     await page.evaluate(() => localStorage.setItem('kk.drive.paletteMode', 'day'));
     await page.reload();
@@ -129,14 +87,15 @@ test.describe('drive mode (demo feed)', () => {
     expect(bg).toBe('rgb(5, 7, 10)');
   });
 
-  test('has no horizontal scroll in portrait or landscape', async ({ page }) => {
-    await page.goto('/drive');
+  test('has no horizontal scroll in portrait, landscape and desktop', async ({ page }) => {
+    await page.goto('/drive?transport=loopback');
     for (const size of [
       { width: 390, height: 844 },
       { width: 844, height: 390 },
+      { width: 1440, height: 900 },
     ]) {
       await page.setViewportSize(size);
-      await expect(page.getByTestId('drive-start')).toBeVisible();
+      await expect(page.getByTestId('drive-start')).toBeInViewport();
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );

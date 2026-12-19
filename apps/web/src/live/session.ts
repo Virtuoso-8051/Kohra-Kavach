@@ -25,6 +25,7 @@ import { ClockSync, timeFetcher } from './clockSync';
 import { LivePipeline, type LiveStats } from './pipeline';
 import { MotionBatcher } from './samples';
 import { sensorHub, useSensorStore } from './sensorHub';
+import { TrafficWatcher, useTrafficStore } from './traffic';
 import type { LiveSettings } from './settings';
 import { LoopbackBroker, LoopbackTransport, mqttTransport, type LiveTransport } from './transport';
 
@@ -64,6 +65,7 @@ export const useLiveStore = create<LiveUiState>(() => ({
 let clock: ClockSync | null = null;
 let clockApi: string | null = null;
 let pipeline: LivePipeline | null = null;
+let traffic: TrafficWatcher | null = null;
 let batcher: MotionBatcher | null = null;
 let offs: Array<() => void> = [];
 let tickTimer: ReturnType<typeof setInterval> | null = null;
@@ -172,8 +174,14 @@ export async function startLive(
   const lb = wantsLoopback();
   let transport: LiveTransport = mqttTransport;
   if (lb) {
-    loopback ??= new LoopbackBroker();
-    transport = new LoopbackTransport(loopback, bus);
+    const broker = (loopback ??= new LoopbackBroker());
+    transport = new LoopbackTransport(broker, bus);
+    // Test hook (loopback only): other "phones" publish into the in-page broker. Messages are still
+    // validated against the core schemas on delivery.
+    (window as unknown as { __kkLoopback?: unknown }).__kkLoopback = {
+      publish: (topic: string, payload: unknown, retain = false) =>
+        broker.publish(topic, payload, retain, bus),
+    };
   }
   const sid = randomId('s-');
   const recordingId = makeRecordingId(settings.role, Date.now());
@@ -234,6 +242,8 @@ export async function startLive(
       useLiveStore.setState({ detect: { kind: ev.kind, published, atMs: Date.now() } }),
   });
   pipeline = p;
+  const tw = new TrafficWatcher({ corridor, sid, transport });
+  traffic = tw;
   batcher = new MotionBatcher();
   bus.emit({
     type: 'session',
@@ -267,6 +277,9 @@ export async function startLive(
     try {
       const frame = p.tick();
       bus.emit({ type: 'frame', tMs: Date.now(), frame });
+      const pos = p.stats().position;
+      tw.follow(pos);
+      useTrafficStore.setState({ vehicles: tw.list(frame.chainageM), bands: tw.bands });
       if (n++ % 2 === 0) useLiveStore.setState({ stats: p.stats() });
     } catch (err) {
       console.error('[live] tick failed', err);
@@ -298,6 +311,9 @@ export async function stopLive(): Promise<void> {
     pipeline.dispose();
     pipeline = null;
   }
+  traffic?.dispose();
+  traffic = null;
+  useTrafficStore.setState({ vehicles: [], bands: [] });
   useLiveStore.setState({ phase: 'preflight' });
   await stopRecording().catch((err: unknown) => console.error('[live] stop recording failed', err));
 }
