@@ -77,7 +77,7 @@ export function SafeSpeed() {
   return (
     <Section
       id="safe-speed"
-      index={3}
+      index={2}
       label="Safe speed in fog"
       tint="teal"
       labelledBy="safe-title"

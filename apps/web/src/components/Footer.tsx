@@ -48,9 +48,24 @@ export function Footer() {
         </div>
       </div>
       <div className="border-t border-ink-400/15">
-        <p className="mx-auto max-w-[1320px] px-5 py-5 text-[13px] text-ink-400 sm:px-8">
+        <p className="mx-auto max-w-[1320px] px-5 pt-5 text-[13px] text-ink-400 sm:px-8">
           Kohra Kavach is a research prototype. It supports drivers; it never replaces careful
           driving.
+        </p>
+        <p
+          className="mx-auto max-w-[1320px] px-5 pb-5 pt-1 text-[13px] text-ink-400 sm:px-8"
+          data-testid="footer-credits"
+        >
+          Credits: 3D vehicles from the Car Kit by{' '}
+          <a
+            href="https://kenney.nl/assets/car-kit"
+            target="_blank"
+            rel="noreferrer noopener"
+            className="underline decoration-ink-400/40 underline-offset-2 hover:text-ink-600"
+          >
+            Kenney
+          </a>{' '}
+          (CC0, public domain), recoloured and fitted to real-world sizes.
         </p>
       </div>
     </footer>

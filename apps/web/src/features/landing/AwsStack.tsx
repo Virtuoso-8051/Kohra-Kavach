@@ -223,7 +223,7 @@ export function AwsStack() {
   const active = job(activeId);
   const activeNode = NODES.find((n) => n.id === activeId);
   return (
-    <Section id="aws" index={4} label="Built on AWS" tint="lav" labelledBy="aws-title">
+    <Section id="aws" index={3} label="Built on AWS" tint="lav" labelledBy="aws-title">
       <Reveal>
         <SectionTitle id="aws-title">
           Twenty services. <span className="text-ink-400">Every one has a real job.</span>
