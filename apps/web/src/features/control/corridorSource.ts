@@ -29,6 +29,13 @@ export async function loadControlCorridor(id: string): Promise<Corridor> {
 /** Shown when the corridor index can't be loaded: the corridors we ship. */
 export const FALLBACK_CORRIDORS: CorridorIndexEntry[] = [
   {
+    id: 'test-highway-a',
+    name: 'Highway A (Locality–Locality)',
+    nameHi: 'एनएच-22 (इलाका–इलाका)',
+    bbox: [85.090587, 25.457387, 85.116224, 25.582846],
+    carriageways: [],
+  },
+  {
     id: 'test-highway-b',
     name: 'Test Highway B (divided)',
     nameHi: 'टेस्ट हाईवे B',

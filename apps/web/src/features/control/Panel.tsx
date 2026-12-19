@@ -255,7 +255,7 @@ export function GhostFleetCard({ apiBaseUrl }: { apiBaseUrl: string | null }) {
       )}
       {run.state === 'done' && (
         <p className="mt-3 text-[13px] font-medium text-safe-strong" data-testid="ghost-done">
-          Run finished. The history stays on the timeline.
+          Run finished.
         </p>
       )}
       {run.state === 'failed' && (

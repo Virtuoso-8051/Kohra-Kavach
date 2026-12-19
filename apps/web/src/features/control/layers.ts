@@ -114,6 +114,7 @@ export function roadData(corridor: Corridor): PathDatum[] {
 
 /** Display names for the roads we ship; anything else falls back to the corridor's own name. */
 const CORRIDOR_LABELS: Record<string, string> = {
+  'test-highway-a': 'Highway A · Locality–Locality — test route',
   'test-highway-b': 'Highway A · Locality–Locality — test route',
   'zone-street': 'Locality Road · Locality — test route',
   'yamuna-exp': 'Yamuna Expressway — demo corridor',

@@ -1,7 +1,7 @@
 /**
  * /control: the Control Room, an ops wall. A tilted satellite (or light) map of the real road with
  * extruded 3D buildings, 3D vehicles you can click to chase, pulsing hazards, the upstream warning
- * wave, flow-speed strip and fog bands, a ten-minute replay scrubber, and a panel with the Ghost
+ * wave, flow-speed strip and fog bands, and a panel with the Ghost
  * Fleet launcher, KPIs, the incident feed and the fog readout. Data: GET /v1/state plus live MQTT.
  *
  * Wire-up: lazy route 'control' -> (await import('./features/control/ControlRoomPage')).default
@@ -26,8 +26,7 @@ import {
   Provenance,
   SelectedVehicleCard,
 } from './Panel';
-import { useControlStore, type MapStyleKind } from './store';
-import { Timeline } from './Timeline';
+import { PREFERRED_CORRIDORS, useControlStore, type MapStyleKind } from './store';
 
 // maplibre-gl and deck.gl are heavy: load them only when the Control Room opens.
 const ControlMap = lazy(() => import('./ControlMap').then((m) => ({ default: m.ControlMap })));
@@ -114,6 +113,13 @@ export function ControlRoomPage() {
   const snapshot = useControlStore((s) => s.snapshot);
   const index = useCorridorIndex();
   const load = useCorridor(corridorId);
+
+  // The selected corridor must exist in the served index; otherwise use the first preferred one that does.
+  useEffect(() => {
+    if (index.some((c) => c.id === corridorId)) return;
+    const next = PREFERRED_CORRIDORS.find((id) => index.some((c) => c.id === id)) ?? index[0]?.id;
+    if (next) setCorridor(next);
+  }, [index, corridorId, setCorridor]);
   const headerH = useHeaderHeight();
 
   // Keep showing the last good corridor while another loads or fails.
@@ -235,7 +241,6 @@ export function ControlRoomPage() {
           <div className="hidden sm:block">
             <Legend />
           </div>
-          <Timeline />
         </div>
 
         {mapError && (

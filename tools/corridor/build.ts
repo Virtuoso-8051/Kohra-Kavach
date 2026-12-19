@@ -9,6 +9,7 @@
  *                                  Divided road that is not covered by two directional route relations: the two
  *                                  carriageways are given as lists of OSM way ids ("/" separates them);
  *                                  --source-relation <id> records the NH route relation the ways belong to.
+ *                                  A way id prefixed with r (r123) is a two-way OSM way driven against its drawn direction.
  *
  *                                  --clip-around lon,lat --clip-radius-m 1500 keeps only the part of each carriageway within that
  *                                  chainage distance of the point (for a short test stretch of a longer road).
@@ -261,6 +262,23 @@ npx tsx tools/corridor/build.ts --divided-ways 1499802985,1499802967,1499802987,
 \`\`\`
 
 Data © OpenStreetMap contributors (ODbL), as above.
+
+## Highway A, Locality to Locality (\`test-highway-a.json\`)
+
+The other Highway A alignment through City: the divided carriageway pair mapped as Highway A from the NH139
+(Locality) junction, past Locality and Locality, to Locality, about 14.9 km. It is separate from
+\`test-highway-b\` and \`zone-street\` (which are the carriageways beside the railway). \`sb\` is towards
+Locality, \`nb\` towards City. The road is a single two-way carriageway for about 1.9 km north of Locality
+(OSM ways 1391749704, 1391749710, 1391749711), so both directions share that line there: in the
+way lists below an \`r\` prefix means "drive this two-way way against its drawn direction". Three
+carriageway ways near the Locality end carry no \`ref\`/\`name\` tag in OSM (1289272079, 1351816658,
+1351816659). Rebuild:
+
+\`\`\`
+npx tsx tools/corridor/build.ts --divided-ways 1391749709,1391749704,1391749711,1391749710,1391749700,1391749701,1391749712,1391749713,1181496780,1181496739,1289272075,1272897501,1289272086,1289272087,1289272080,1289272079,1351816658,1351816659,1289308655,1292044452,1292044451,1289308664,1289308665,1289308659,1289308660,1295601540,1355609255,1355609256,1289324974/1289324973,1355609257,1355609254,1289308661,1289308663,1289308662,1305503859,1289308658,238955035,238955031,1289308657,238955034,238955048,1351816660,1351816661,r1289272080,r1289272087,r1289272086,1272897502,1289272077,1181496796,1181496710,1391749715,1391749714,1391749703,1391749702,r1391749710,r1391749711,r1391749704,1391749706 --id test-highway-a --name "Highway A (Locality–Locality)" --name-hi "एनएच-22 (इलाका–इलाका)" --towards-south "towards Locality" --towards-north "towards City"
+\`\`\`
+
+Data © OpenStreetMap contributors (ODbL), as above.
 `;
   writeFileSync(join(OUT_DIR, 'README.md'), text);
   writeFileSync(
@@ -367,14 +385,22 @@ function clipCorridor(c: Corridor, lon: number, lat: number, radiusM: number): C
 /** Divided road given as two lists of OSM ways (one per carriageway), wrapped in two synthetic relations. */
 async function buildDividedFromWays(): Promise<{ result: BuildResult; bridged: string[] }> {
   if (!args.id || !args.name) throw new Error('--divided-ways needs --id and --name');
-  const lists = args['divided-ways']!.split('/').map((l) => l.split(',').map(Number));
-  if (lists.length !== 2 || lists.flat().some((w) => !Number.isInteger(w) || w <= 0)) {
+  // A leading "r" (e.g. r123) drives a two-way OSM way against its drawn direction, for a stretch where
+  // the road is a single carriageway and both directions of the divided pair share the same line.
+  const tokens = args['divided-ways']!.split('/').map((l) => l.split(',').map((t) => ({ osmId: Number(t.replace(/^r/, '')), reversed: t.startsWith('r') })));
+  if (tokens.length !== 2 || tokens.flat().some((t) => !Number.isInteger(t.osmId) || t.osmId <= 0)) {
     throw new Error('--divided-ways needs two comma-separated lists of way ids separated by "/"');
   }
+  const REVERSED_ID_OFFSET = 1e12; // synthetic id of the reversed copy of a two-way OSM way
+  const lists = tokens.map((l) => l.map((t) => (t.reversed ? t.osmId + REVERSED_ID_OFFSET : t.osmId)));
   const relations = [1, 2] as const; // synthetic ids, replaced in the source block below
   const elements: OsmElement[] = [];
   lists.forEach((ids, i) => elements.push({ type: 'relation', id: relations[i]!, members: ids.map((ref) => ({ type: 'way' as const, ref, role: '' })) }));
-  for (const w of new Set(lists.flat())) elements.push(...(await osm(`way/${w}/full.json`, `way-${w}-full.json`)));
+  for (const w of new Set(tokens.flat().map((t) => t.osmId))) elements.push(...(await osm(`way/${w}/full.json`, `way-${w}-full.json`)));
+  for (const t of new Set(tokens.flat().filter((t) => t.reversed).map((t) => t.osmId))) {
+    const orig = elements.find((e): e is OsmWay => e.type === 'way' && e.id === t)!;
+    elements.push({ ...orig, id: t + REVERSED_ID_OFFSET, nodes: [...orig.nodes].reverse(), tags: { ...orig.tags, oneway: 'yes' } });
+  }
   const result = buildDividedCorridor({
     id: args.id,
     name: args.name,
@@ -394,7 +420,7 @@ async function buildDividedFromWays(): Promise<{ result: BuildResult; bridged: s
   }
   return {
     result: { ...result, corridor },
-    bridged: [`source: OSM ways ${lists[0]!.join(', ')} (carriageway 1) and ${lists[1]!.join(', ')} (carriageway 2) (${OSM_ATTRIBUTION})`],
+    bridged: [`source: OSM ways ${args['divided-ways']!.split('/')[0]!.split(',').join(', ')} (carriageway 1) and ${args['divided-ways']!.split('/')[1]!.split(',').join(', ')} (carriageway 2) (${OSM_ATTRIBUTION})`],
   };
 }
 
