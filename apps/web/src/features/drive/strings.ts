@@ -19,6 +19,76 @@ const S = {
     en: 'Live map: your vehicle, other Kohra Kavach vehicles and stopped traffic ahead',
     hi: 'लाइव नक्शा: आपका वाहन, दूसरे कोहरा कवच वाहन और आगे रुका ट्रैफ़िक',
   },
+  startJourney: { en: 'Start journey', hi: 'यात्रा शुरू करें' },
+  locating: { en: 'Finding your location…', hi: 'आपकी लोकेशन खोज रहे हैं…' },
+  starting: { en: 'Starting…', hi: 'शुरू हो रहा है…' },
+  testMode: { en: 'Test mode', hi: 'टेस्ट मोड' },
+  idleBody: {
+    en: 'One tap: Kohra Kavach finds your road, warns you about stopped traffic ahead and watches your distance to the vehicle in front.',
+    hi: 'एक टैप: कोहरा कवच आपकी सड़क खोजता है, आगे रुके ट्रैफ़िक की चेतावनी देता है और आगे वाले वाहन से दूरी पर नज़र रखता है।',
+  },
+  noRoad: {
+    en: 'No Kohra Kavach road nearby — safe-speed only',
+    hi: 'पास में कोहरा कवच सड़क नहीं — केवल सुरक्षित गति',
+  },
+  gpsWeak: {
+    en: 'No GPS fix yet — started anyway. Keep the phone near the windscreen.',
+    hi: 'अभी GPS नहीं मिला — फिर भी शुरू किया। फ़ोन विंडस्क्रीन के पास रखें।',
+  },
+  safeState: { en: 'SAFE', hi: 'सुरक्षित' },
+  safeDistance: { en: 'Safe distance', hi: 'सुरक्षित दूरी' },
+  tooClose: { en: 'Too close', hi: 'बहुत पास' },
+  keepBack: { en: 'Drop back', hi: 'दूरी बढ़ाएँ' },
+  keepGap: { en: 'Keep {m} m', hi: '{m} मी दूरी रखें' },
+  keepRule: { en: 'Keep a 2-second gap', hi: '2 सेकंड की दूरी रखें' },
+  gapNow: { en: '{s} s gap', hi: '{s} सेकंड दूरी' },
+  saved: { en: 'Saved · uploading {n} chunks', hi: 'सेव हुआ · {n} हिस्से अपलोड हो रहे हैं' },
+  savedUploaded: { en: 'Saved · uploaded', hi: 'सेव हुआ · अपलोड हो गया' },
+  savedLocal: { en: 'Saved on this phone', hi: 'इस फ़ोन पर सेव हुआ' },
+  notSaved: { en: 'Journey ended (no recording)', hi: 'यात्रा खत्म (रिकॉर्डिंग नहीं)' },
+  permTitle: { en: 'Allow location', hi: 'लोकेशन की अनुमति दें' },
+  permWhy: {
+    en: 'Kohra Kavach needs your location to find your road and warn you about stopped traffic ahead. During a journey your position is shared with a random trip ID (no name or phone number) so vehicles behind you can be warned. Location is used only while a journey runs.',
+    hi: 'आपकी सड़क खोजने और आगे रुके ट्रैफ़िक की चेतावनी के लिए कोहरा कवच को आपकी लोकेशन चाहिए। यात्रा के दौरान आपकी स्थिति एक रैंडम ट्रिप ID (नाम या फ़ोन नंबर नहीं) के साथ साझा होती है ताकि पीछे वाले वाहनों को चेतावनी मिले। लोकेशन केवल यात्रा चलने तक इस्तेमाल होती है।',
+  },
+  permDenied: {
+    en: 'Location is blocked for this site.',
+    hi: 'इस साइट के लिए लोकेशन बंद है।',
+  },
+  permDenied1: {
+    en: 'Tap the icon left of the web address (the lock or the sliders).',
+    hi: 'वेब पते के बाईं ओर वाला आइकन (ताला या स्लाइडर) दबाएँ।',
+  },
+  permDenied2: {
+    en: 'Tap Permissions (or Site settings), then Location.',
+    hi: 'Permissions (या Site settings) दबाएँ, फिर Location।',
+  },
+  permDenied3: { en: 'Choose Allow.', hi: 'Allow चुनें।' },
+  permDenied4: {
+    en: 'iPhone: Settings → Privacy & Security → Location Services → Safari Websites → While Using.',
+    hi: 'iPhone: Settings → Privacy & Security → Location Services → Safari Websites → While Using।',
+  },
+  permOff: {
+    en: 'Location is switched off on this phone.',
+    hi: 'इस फ़ोन पर लोकेशन बंद है।',
+  },
+  permOff1: {
+    en: 'Swipe down from the top of the screen and turn on Location.',
+    hi: 'स्क्रीन के ऊपर से नीचे स्वाइप करें और Location चालू करें।',
+  },
+  permOff2: {
+    en: 'In Chrome: Settings → Site settings → Location must be allowed.',
+    hi: 'Chrome में: Settings → Site settings → Location की अनुमति होनी चाहिए।',
+  },
+  permInsecure: {
+    en: 'Location only works on the secure https:// address of Kohra Kavach.',
+    hi: 'लोकेशन केवल कोहरा कवच के सुरक्षित https:// पते पर काम करती है।',
+  },
+  permUnsupported: {
+    en: 'This browser has no location support. Use Chrome or Safari.',
+    hi: 'इस ब्राउज़र में लोकेशन नहीं है। Chrome या Safari इस्तेमाल करें।',
+  },
+  permRetry: { en: 'Try again', hi: 'फिर से कोशिश करें' },
   noWebgl: {
     en: 'Map unavailable on this device (WebGL). Alerts work without it.',
     hi: 'इस डिवाइस पर नक्शा उपलब्ध नहीं (WebGL)। चेतावनी फिर भी काम करती है।',

@@ -72,7 +72,7 @@ test('live mode on patna-gaya: pre-flight, telemetry, sync, recording export and
   test.setTimeout(90_000);
   const seen = await mockBackend(page);
   await page.goto('/drive?transport=loopback');
-  await page.getByTestId('drive-start').click();
+  await page.getByTestId('drive-test-mode').click();
 
   const sheet = page.getByTestId('live-sheet');
   await expect(sheet).toBeVisible();
@@ -81,8 +81,6 @@ test('live mode on patna-gaya: pre-flight, telemetry, sync, recording export and
   await expect(sheet.locator('[data-check="recorder"]')).toHaveAttribute('data-state', /ok|warn/);
   await expect(page.getByTestId('corridor-patna-gaya')).toBeAttached();
   await page.getByTestId('mode-FIELD').locator('..').click();
-  await page.getByTestId('role-LEAD').locator('..').click();
-  await expect(page.getByTestId('role-LEAD')).toBeChecked();
   await expect(page.getByTestId('live-start')).toBeEnabled();
   await page.getByTestId('live-start').click();
 
@@ -110,6 +108,7 @@ test('live mode on patna-gaya: pre-flight, telemetry, sync, recording export and
   await drive(context, page, 2);
   await page.getByTestId('drive-stop').click();
   await expect(page.getByTestId('drive-start')).toBeVisible();
+  await expect(page.getByTestId('toast')).toContainText('Saved');
 
   await page.getByTestId('recordings-open').click();
   const item = page.getByTestId('recordings-list').locator('li').first();
@@ -122,7 +121,7 @@ test('live mode on patna-gaya: pre-flight, telemetry, sync, recording export and
   const download = page.waitForEvent('download');
   await item.getByTestId('recording-export').click();
   const file = await download;
-  expect(file.suggestedFilename()).toMatch(/^kohra-kavach-.+-lead-.+\.ndjson$/);
+  expect(file.suggestedFilename()).toMatch(/^kohra-kavach-.+-solo-.+\.ndjson$/);
   const lines = readFileSync((await file.path())!, 'utf8')
     .trimEnd()
     .split('\n')
@@ -235,13 +234,12 @@ test('live map: my vehicle, other Kohra Kavach vehicles from telemetry and the a
   await mockBackend(page);
   // basemap: the real (config) map style when reachable; the map falls back to a blank style.
   await page.goto('/drive?transport=loopback&basemap=1');
-  await page.getByTestId('drive-start').click();
+  await page.getByTestId('drive-test-mode').click();
   await expect(page.getByTestId('live-sheet').locator('[data-check="gps"]')).toHaveAttribute(
     'data-state',
     'ok',
   );
   await page.getByTestId('mode-FIELD').locator('..').click();
-  await page.getByTestId('role-FOLLOWER').locator('..').click();
   await expect(page.getByTestId('live-start')).toBeEnabled();
   await page.getByTestId('live-start').click();
   await expect(page.getByTestId('drive-stop')).toBeVisible();
@@ -309,6 +307,8 @@ test('live map: my vehicle, other Kohra Kavach vehicles from telemetry and the a
   await expect(strip).toHaveAttribute('data-nearby', '3');
   await expect(page.getByTestId('chip-fog')).toContainText('120');
   await expect(page.getByTestId('safe-speed-kmh')).not.toHaveText('–');
+  // Stopped traffic ahead, but the vehicle in front is more than 2 s away: the chip shows the hazard.
+  await expect(page.getByTestId('safety-chip')).toHaveAttribute('data-level', /HAZARD|DANGER/);
   await shot(page, 'v3-drive-phone-warning');
 
   // Desktop layout of the same moment.
@@ -333,4 +333,76 @@ test('live map: my vehicle, other Kohra Kavach vehicles from telemetry and the a
   await page.getByTestId('drive-stop').click();
   await expect(page.getByTestId('drive-start')).toBeVisible();
   await expect(page.locator('[data-testid="map-vehicle"]')).toHaveCount(0);
+});
+
+test('one-tap Start journey: nearest road, Normal mode, SAFE chip and the 2-second rule', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(90_000);
+  await mockBackend(page);
+  await page.goto('/drive?transport=loopback');
+  await page.getByTestId('drive-start').click();
+  // No sheet: road, mode and pre-flight are automatic.
+  await expect(page.getByTestId('drive-stop')).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByTestId('live-sheet')).toHaveCount(0);
+  await expect(page.getByTestId('thresholds-badge')).toHaveCount(0);
+
+  await drive(context, page, 5, 10);
+  const strip = page.getByTestId('live-strip');
+  await expect(strip).toHaveAttribute('data-matched', 'yes');
+  await expect(strip).toHaveAttribute('data-road-nearby', 'yes');
+  const chip = page.getByTestId('safety-chip');
+  await expect(chip).toHaveAttribute('data-level', 'SAFE');
+  await expect(chip).toContainText('SAFE');
+
+  // Another Kohra Kavach vehicle a few metres ahead at my speed: under 2 s, the chip turns amber/red.
+  let level = '';
+  let gapS = NaN;
+  for (let i = 0; i < 10 && level !== 'CLOSE' && level !== 'TOO_CLOSE'; i++) {
+    const me = Number(await strip.getAttribute('data-chainage'));
+    await page.evaluate((chainageM) => {
+      const lb = (window as unknown as { __kkLoopback: Loopback }).__kkLoopback;
+      const band = Math.floor(chainageM / 2000);
+      lb.publish(`kk/v1/tel/patna-gaya/sb/${band}`, {
+        v: 1,
+        type: 'tel',
+        sid: 's-e2e-front-1',
+        src: 'phone',
+        corridor: 'patna-gaya',
+        cw: 'sb',
+        band,
+        chainageM,
+        lat: 25.57,
+        lon: 85.126,
+        speedMps: 10,
+        accelMps2: 0,
+        headingDeg: 195,
+        matchConf: 0.9,
+        fogMode: false,
+        demo: false,
+        tMs: Date.now(),
+      });
+    }, me + 16);
+    const f = Math.min(1, ((5 + i) * 10) / 1370);
+    await context.setGeolocation({
+      latitude: A.lat + (B.lat - A.lat) * f,
+      longitude: A.lon + (B.lon - A.lon) * f,
+      accuracy: 5,
+    });
+    await page.waitForTimeout(1000);
+    // One snapshot: the chip updates four times a second.
+    [level, gapS] = await chip.evaluate((el) => [
+      el.getAttribute('data-level') ?? '',
+      Number(el.getAttribute('data-gap-s')),
+    ]);
+  }
+  expect(['CLOSE', 'TOO_CLOSE']).toContain(level);
+  expect(gapS).toBeLessThan(2);
+  expect(Number(await chip.getAttribute('data-keep-m'))).toBeGreaterThan(0);
+  await shot(page, 'v3-drive-phone-following');
+
+  await page.getByTestId('drive-stop').click();
+  await expect(page.getByTestId('toast')).toContainText('Saved');
+  await expect(page.getByTestId('drive-start')).toContainText('Start journey');
 });

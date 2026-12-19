@@ -3,16 +3,29 @@
  * alert banner (top), the speed / safe speed / status strip and one big Start or Stop (bottom).
  * Drive is always live (sensors, detection, AWS IoT); the scripted demo has no entry here.
  */
-import { Clapperboard, HardDrive, Moon, Play, Square, Sun, SunMoon, X } from 'lucide-react';
+import {
+  Clapperboard,
+  HardDrive,
+  Loader2,
+  Moon,
+  Play,
+  Square,
+  Sun,
+  SunMoon,
+  X,
+} from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { StatusChip } from '../../components/StatusChip';
-import { beep } from '../../lib/audio/beep';
+import { beep, primeBeep } from '../../lib/audio/beep';
+import { loadCorridorIndex, nearestCorridor } from '../../lib/corridors';
 import { useConfigStore } from '../../lib/config';
 import { useDocumentTitle, useOnline, useRuntimeConfig, useWakeLock } from '../../lib/hooks';
 import { t, useLangStore, type MsgId } from '../../lib/i18n';
 import { useRealtimeStore } from '../../lib/realtime';
 import { useRecorderStore } from '../../lib/recorder';
+import { FOLLOW_PARAMS, evaluateFollowing } from '../../live/following';
+import { onLocationGranted, waitForFirstFix, type LocationProblem } from '../../live/permissions';
 import {
   emitSync,
   openPreflight,
@@ -20,13 +33,16 @@ import {
   useLiveStore,
   wantsLoopback,
 } from '../../live/session';
-import { useSensorStore } from '../../live/sensorHub';
+import { sensorHub, useSensorStore } from '../../live/sensorHub';
 import { useLiveSettings } from '../../live/settings';
+import { useTrafficStore } from '../../live/traffic';
 import { RecordingsPanel } from '../live/RecordingsPanel';
 import { DriveStrip } from './DriveStrip';
 import { HazardCard } from './HazardCard';
 import { LiveDiagnostics, LiveStrip } from './LiveStrip';
 import { LiveSheet } from './LiveSheet';
+import { LocationHelp } from './LocationHelp';
+import { SafetyChip, safetyLevel } from './SafetyChip';
 import { Sheet } from './Sheet';
 import { WhySheet } from './WhySheet';
 import {
@@ -45,6 +61,8 @@ const PALETTE_ICON = { auto: SunMoon, day: Sun, night: Moon } as const;
 const DriveMap = lazy(() => import('./DriveMap'));
 type Obstruction = { top: number; bottom: number; left: number };
 const TOAST_MS = 4500;
+/** One-tap start waits this long for the first GPS fix (to pick the road) before starting anyway. */
+const FIX_WAIT_MS = 20_000;
 
 function useMediaQuery(query: string): boolean {
   const [match, setMatch] = useState(
@@ -76,7 +94,6 @@ export function DrivePage() {
   const frame = useDriveStore((s) => s.frame);
   const online = useOnline();
   const running = status === 'running';
-  const settings = useLiveSettings();
   const config = useRuntimeConfig();
   const cfg = config.status === 'ready' ? config.config : null;
   const [sheet, setSheet] = useState<null | 'live' | 'recordings'>(null);
@@ -90,6 +107,10 @@ export function DrivePage() {
   const corridor = useLiveStore((s) => s.corridor);
   const index = useLiveStore((s) => s.index);
   const livePos = useLiveStore((s) => s.stats?.position ?? null);
+  const liveMode = useLiveStore((s) => s.mode);
+  const vehicles = useTrafficStore((s) => s.vehicles);
+  const [busy, setBusy] = useState<null | 'locating' | 'starting'>(null);
+  const [locProblem, setLocProblem] = useState<LocationProblem | null>(null);
   const recActive = useRecorderStore((s) => s.activeId !== null);
   const paletteAt = useMemo(() => {
     if (frame?.location) return frame.location;
@@ -181,10 +202,13 @@ export function DrivePage() {
     };
   }, []);
 
-  const onStart = useCallback(() => {
+  /** Sensors, permissions, IoT and the clock start from a tap (the location prompt needs it). */
+  const startSensorsFromTap = useCallback(() => {
     voice.unlock();
-    // Sensors, permissions, IoT and the clock start from this tap; the sheet shows the checks.
-    setSheet('live');
+    primeBeep();
+    // A denied or switched-off location never recovers inside the old watch: ask again.
+    const g = useSensorStore.getState();
+    if (g.running && !g.gps.last) sensorHub.restartGps();
     void openPreflight(cfg);
     // Config not loaded yet: sensors started above (inside the tap); connect once it arrives.
     if (!cfg)
@@ -193,18 +217,87 @@ export function DrivePage() {
         .load()
         .then((r) => (r.status === 'ready' ? openPreflight(r.config) : undefined));
   }, [voice, cfg]);
+
+  /**
+   * One-tap Start journey: road = nearest corridor to the first fix, Normal thresholds, pre-flight
+   * silent. Only a missing location permission stops it (with the steps to fix it).
+   */
+  const onStart = useCallback(() => {
+    if (busy) return;
+    setLocProblem(null);
+    setBusy('locating');
+    startSensorsFromTap();
+    void (async () => {
+      const r = await waitForFirstFix(FIX_WAIT_MS);
+      if (r.kind === 'problem') {
+        setLocProblem(r.problem);
+        setBusy(null);
+        return;
+      }
+      setBusy('starting');
+      const index = useLiveStore.getState().index ?? (await loadCorridorIndex().catch(() => null));
+      const near = r.kind === 'fix' && index ? nearestCorridor(index, r.fix.lat, r.fix.lon) : null;
+      useLiveStore.setState({ roadNearby: r.kind === 'fix' ? near !== null : null });
+      const st = useConfigStore.getState().state;
+      const ok = await startLiveDrive(
+        { source: 'live', corridor: near?.entry.id ?? 'auto', mode: 'NORMAL', cw: 'auto' },
+        st.status === 'ready' ? st.config : cfg,
+      );
+      setBusy(null);
+      if (!ok) setToast(useLiveStore.getState().error ?? 'Could not start');
+      else if (r.kind === 'timeout') setToast(ds(lang, 'gpsWeak'));
+      else if (!near) setToast(ds(lang, 'noRoad'));
+    })();
+  }, [busy, startSensorsFromTap, cfg, lang]);
+
+  // Location allowed in the browser while the help is open: start without another tap.
+  const onStartRef = useRef(onStart);
+  useEffect(() => {
+    onStartRef.current = onStart;
+  }, [onStart]);
+  useEffect(() => {
+    if (!locProblem) return;
+    return onLocationGranted(() => onStartRef.current());
+  }, [locProblem]);
+
+  /** Developer test mode: the full sheet (road, thresholds, pre-flight list). */
+  const onTestMode = useCallback(() => {
+    setSheet('live');
+    startSensorsFromTap();
+  }, [startSensorsFromTap]);
   const onLiveStart = useCallback(() => {
     voice.unlock();
-    const { corridor: c, mode: m, role, cw } = useLiveSettings.getState();
+    primeBeep();
+    const { corridor: c, mode: m, cw } = useLiveSettings.getState();
     const st = useConfigStore.getState().state;
+    useLiveStore.setState({ roadNearby: null });
     void startLiveDrive(
-      { source: 'live', corridor: c, mode: m, role, cw },
+      { source: 'live', corridor: c, mode: m, cw },
       st.status === 'ready' ? st.config : cfg,
     ).then((ok) => {
       if (ok) setSheet(null);
     });
   }, [voice, cfg]);
-  const onStop = useCallback(() => void stopLiveDrive(), []);
+  const onStop = useCallback(() => {
+    void stopLiveDrive().then((meta) => {
+      if (!meta) {
+        setToast(ds(lang, 'notSaved'));
+        return;
+      }
+      const s = useRecorderStore
+        .getState()
+        .sessions.find((x) => x.recordingId === meta.recordingId);
+      const pending = s ? Math.max(0, s.chunksSealed - s.chunksUploaded) : meta.chunks;
+      const canUpload = useConfigStore.getState().state.status === 'ready' || cfg !== null;
+      setToast(
+        !canUpload
+          ? ds(lang, 'savedLocal')
+          : pending > 0
+            ? ds(lang, 'saved', { n: pending })
+            : ds(lang, 'savedUploaded'),
+      );
+    });
+  }, [lang, cfg]);
   const onSync = useCallback(() => {
     setFlash(true);
     // Beep and log at the first painted frame of the flash.
@@ -228,6 +321,38 @@ export function DrivePage() {
     const id = window.setTimeout(() => setToast(null), TOAST_MS);
     return () => window.clearTimeout(id);
   }, [toast]);
+
+  // Following distance to the nearest Kohra Kavach vehicle ahead on my carriageway (2-second rule).
+  const follow = useMemo(
+    () =>
+      evaluateFollowing({
+        me:
+          running && livePos && frame
+            ? {
+                cw: livePos.cw,
+                chainageM: frame.chainageM,
+                speedMps: frame.speedMps,
+                accuracyM: gps.accuracyM,
+              }
+            : null,
+        vehicles,
+        nowMs: Date.now(),
+        mode: liveMode ?? 'NORMAL',
+      }),
+    [running, livePos, frame, vehicles, gps.accuracyM, liveMode],
+  );
+  const safety = safetyLevel(follow, level);
+  const alarm = running && safety === 'TOO_CLOSE';
+  const lastBeep = useRef(0);
+  useEffect(() => {
+    if (!alarm) return;
+    const now = Date.now();
+    if (now - lastBeep.current < FOLLOW_PARAMS.beepEveryMs) return;
+    lastBeep.current = now;
+    beep(160, 1400);
+    window.setTimeout(() => beep(160, 1400), 260);
+    navigator.vibrate?.([200, 100, 200]);
+  }, [alarm, frame]);
 
   const PaletteIcon = PALETTE_ICON[mode];
   const modeLabel = t(lang, `palette.${mode}` as MsgId);
@@ -406,12 +531,12 @@ export function DrivePage() {
             />
             <span className="flex min-w-0 flex-col leading-tight">
               <span className="uppercase tracking-wide">{t(lang, 'chip.live')}</span>
-              {settings.mode !== 'NORMAL' && (
+              {running && liveMode && liveMode !== 'NORMAL' && (
                 <span
                   data-testid="thresholds-badge"
                   className="kk-mode truncate text-[11px] font-semibold"
                 >
-                  {settings.mode === 'WALKING'
+                  {liveMode === 'WALKING'
                     ? t(lang, 'drive.walkingTest')
                     : t(lang, 'drive.demoThresholds')}
                 </span>
@@ -455,7 +580,7 @@ export function DrivePage() {
             lang={lang}
             onWhy={() => setWhyOpen(true)}
             spoken={level !== 'NONE' ? announce : ''}
-            live={{ role: settings.role, corridor: settings.corridor }}
+            onTestMode={onTestMode}
           />
           {running && <LiveStrip lang={lang} />}
           {chipsLeft && (
@@ -486,6 +611,8 @@ export function DrivePage() {
           speedMps={speedMps}
           safeSpeedMps={safeSpeedMps}
           chips={chipsLeft ? null : chips}
+          safety={running ? <SafetyChip lang={lang} follow={follow} alert={level} /> : null}
+          alarm={alarm}
           action={
             running ? (
               <button
@@ -505,12 +632,23 @@ export function DrivePage() {
           <button
             type="button"
             onClick={onStart}
+            disabled={busy !== null}
+            aria-busy={busy !== null}
             data-testid="drive-start"
             data-variant="start"
-            className="kk-go inline-flex min-h-[72px] items-center justify-center gap-3 rounded-[20px] px-6 text-[22px] font-bold"
+            data-busy={busy ?? ''}
+            className="kk-go inline-flex min-h-[72px] items-center justify-center gap-3 rounded-[20px] px-6 text-[24px] font-bold disabled:cursor-wait"
           >
-            <Play className="size-6 fill-current" aria-hidden />
-            {t(lang, 'drive.prepareLive')}
+            {busy ? (
+              <Loader2 className="size-6 animate-spin" aria-hidden />
+            ) : (
+              <Play className="size-6 fill-current" aria-hidden />
+            )}
+            {busy === 'locating'
+              ? ds(lang, 'locating')
+              : busy === 'starting'
+                ? ds(lang, 'starting')
+                : ds(lang, 'startJourney')}
           </button>
         )}
       </div>
@@ -525,6 +663,14 @@ export function DrivePage() {
           wake={wake}
           onStart={onLiveStart}
           onClose={closeSheet}
+        />
+      )}
+      {locProblem && (
+        <LocationHelp
+          lang={lang}
+          problem={locProblem}
+          onRetry={onStart}
+          onClose={() => setLocProblem(null)}
         />
       )}
       {sheet === 'recordings' && (

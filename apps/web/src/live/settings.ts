@@ -1,5 +1,7 @@
-/** Live-session settings chosen on the phone, remembered between visits. */
-import type { RecordingRole } from '@kk/core/protocol';
+/**
+ * Test-mode settings chosen on the phone (developer sheet), remembered between visits. There is no
+ * Lead/Follower role: every phone reports its own stops and is warned about stops ahead.
+ */
 import { create } from 'zustand';
 import type { LiveMode } from './pipeline';
 
@@ -9,7 +11,6 @@ export interface LiveSettings {
   /** 'auto' = nearest corridor to the first GPS fix (default: patna-gaya). */
   corridor: string;
   mode: LiveMode;
-  role: Extract<RecordingRole, 'LEAD' | 'FOLLOWER'>;
   /** Always 'auto' (map matching decides the carriageway); kept for the pipeline's test hook. */
   cw: string;
 }
@@ -19,7 +20,6 @@ const DEFAULTS: LiveSettings = {
   source: 'live',
   corridor: 'auto',
   mode: 'FIELD',
-  role: 'FOLLOWER',
   cw: 'auto',
 };
 
@@ -35,7 +35,6 @@ function read(): LiveSettings {
           ? v.corridor
           : 'auto',
       mode: v.mode === 'WALKING' || v.mode === 'NORMAL' ? v.mode : 'FIELD',
-      role: v.role === 'LEAD' ? 'LEAD' : 'FOLLOWER',
       // The manual direction choice was removed after the 18 Dec field walk (a stale "sb" choice
       // projected a phone walking north onto the wrong carriageway): always automatic.
       cw: 'auto',
@@ -53,9 +52,9 @@ export const useLiveSettings = create<SettingsStore>((set, get) => ({
   ...read(),
   set: (patch) => {
     set(patch);
-    const { source, corridor, mode, role, cw } = get();
+    const { source, corridor, mode, cw } = get();
     try {
-      localStorage.setItem(KEY, JSON.stringify({ source, corridor, mode, role, cw }));
+      localStorage.setItem(KEY, JSON.stringify({ source, corridor, mode, cw }));
     } catch {
       /* storage unavailable */
     }

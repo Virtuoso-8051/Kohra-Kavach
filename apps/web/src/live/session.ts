@@ -3,7 +3,7 @@
  * frames, the clock sync, the MQTT connection (or the loopback broker), and the flight recorder.
  * The UI reads useLiveStore; nothing here blocks rendering.
  */
-import type { Corridor, RuntimeConfig } from '@kk/core/protocol';
+import type { Corridor, RecordingRole, RuntimeConfig } from '@kk/core/protocol';
 import { create } from 'zustand';
 import { bus } from '../lib/events/bus';
 import {
@@ -20,9 +20,10 @@ import {
   setRecorderApiBase,
   startRecording,
   stopRecording,
+  type SessionMeta,
 } from '../lib/recorder';
 import { ClockSync, timeFetcher } from './clockSync';
-import { LivePipeline, type LiveStats } from './pipeline';
+import { LivePipeline, type LiveMode, type LiveStats } from './pipeline';
 import { MotionBatcher } from './samples';
 import { sensorHub, useSensorStore } from './sensorHub';
 import { TrafficWatcher, useTrafficStore } from './traffic';
@@ -30,6 +31,12 @@ import type { LiveSettings } from './settings';
 import { LoopbackBroker, LoopbackTransport, mqttTransport, type LiveTransport } from './transport';
 
 export const TICK_MS = 250;
+
+/**
+ * Recording role. The pipeline is symmetric (every phone reports its own stops and is warned about
+ * stops ahead), so the role only fills the recording header and file name.
+ */
+export const SESSION_ROLE: RecordingRole = 'SOLO';
 
 export interface LiveUiState {
   phase: 'off' | 'preflight' | 'starting' | 'running';
@@ -40,6 +47,10 @@ export interface LiveUiState {
   corridorError: string | null;
   sid: string | null;
   recordingId: string | null;
+  /** Thresholds of the running session (null when stopped). */
+  mode: LiveMode | null;
+  /** One-tap start: false = no Kohra Kavach road within 25 km of the first fix (safe speed only). */
+  roadNearby: boolean | null;
   stats: LiveStats | null;
   /** Last detection on this phone (toast). */
   detect: { kind: string; published: boolean; atMs: number } | null;
@@ -56,6 +67,8 @@ export const useLiveStore = create<LiveUiState>(() => ({
   corridorError: null,
   sid: null,
   recordingId: null,
+  mode: null,
+  roadNearby: null,
   stats: null,
   detect: null,
   syncs: 0,
@@ -184,7 +197,7 @@ export async function startLive(
     };
   }
   const sid = randomId('s-');
-  const recordingId = makeRecordingId(settings.role, Date.now());
+  const recordingId = makeRecordingId(SESSION_ROLE, Date.now());
   const demo = settings.mode !== 'NORMAL';
   const cwOverride =
     settings.cw !== 'auto' && corridor.carriageways.some((c) => c.id === settings.cw)
@@ -202,7 +215,7 @@ export async function startLive(
     await startRecording({
       recordingId,
       sid,
-      role: settings.role,
+      role: SESSION_ROLE,
       label,
       corridor: corridor.id,
       mode: settings.mode,
@@ -212,7 +225,7 @@ export async function startLive(
         v: 1,
         recordingId,
         sid,
-        role: settings.role,
+        role: SESSION_ROLE,
         label,
         appVersion: (config?.buildId ?? `web-${import.meta.env.MODE}`).slice(0, 64),
         userAgent: navigator.userAgent.slice(0, 512),
@@ -231,7 +244,7 @@ export async function startLive(
   const p = new LivePipeline({
     corridor,
     mode: settings.mode,
-    role: settings.role,
+    role: SESSION_ROLE,
     sid,
     transport,
     clock: clockForPipeline,
@@ -250,7 +263,7 @@ export async function startLive(
     tMs: Date.now(),
     state: 'start',
     demo,
-    detail: `live mode=${settings.mode} role=${settings.role} corridor=${corridor.id} cw=${cwOverride ?? 'auto'} transport=${transport.kind}`,
+    detail: `live mode=${settings.mode} corridor=${corridor.id} cw=${cwOverride ?? 'auto'} transport=${transport.kind}`,
   });
   const est = clock?.estimate;
   if (est)
@@ -290,6 +303,7 @@ export async function startLive(
     transport: transport.kind,
     sid,
     recordingId,
+    mode: settings.mode,
     stats: p.stats(),
     detect: null,
     syncs: 0,
@@ -297,7 +311,8 @@ export async function startLive(
   return true;
 }
 
-export async function stopLive(): Promise<void> {
+/** End the session: flush the recorder (its sealed chunks then upload in the background). */
+export async function stopLive(): Promise<SessionMeta | null> {
   if (tickTimer) clearInterval(tickTimer);
   tickTimer = null;
   for (const off of offs) off();
@@ -314,8 +329,11 @@ export async function stopLive(): Promise<void> {
   traffic?.dispose();
   traffic = null;
   useTrafficStore.setState({ vehicles: [], bands: [] });
-  useLiveStore.setState({ phase: 'preflight' });
-  await stopRecording().catch((err: unknown) => console.error('[live] stop recording failed', err));
+  useLiveStore.setState({ phase: 'preflight', mode: null });
+  return stopRecording().catch((err: unknown) => {
+    console.error('[live] stop recording failed', err);
+    return null;
+  });
 }
 
 /** Leaving Drive mode: stop the session and the sensors (the MQTT connection stays app-wide). */
