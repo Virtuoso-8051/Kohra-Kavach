@@ -28,7 +28,7 @@ export function HazardCard({
   lang,
   onWhy,
   spoken,
-  live,
+  onTestMode,
 }: {
   status: DriveStatus;
   alert: AlertView | null;
@@ -36,8 +36,8 @@ export function HazardCard({
   onWhy: () => void;
   /** Text of the current spoken alert (shown as a caption). */
   spoken: string;
-  /** Idle copy: the chosen role and corridor id ('auto' = nearest). */
-  live: { role: 'LEAD' | 'FOLLOWER'; corridor: string };
+  /** Idle: opens the developer's test-mode sheet (road, thresholds, pre-flight). */
+  onTestMode: () => void;
 }) {
   if (status !== 'running' || !alert) {
     return (
@@ -51,17 +51,18 @@ export function HazardCard({
           {t(lang, 'drive.idle.title')}
         </p>
         <p className="mt-1 text-[clamp(15px,2.3svh,18px)] leading-snug text-d-muted">
-          {t(lang, 'drive.idle.live')}
+          {ds(lang, 'idleBody')}
         </p>
-        <p
-          className="mt-1.5 text-[clamp(14px,2.1svh,16px)] font-semibold leading-snug"
-          data-testid="idle-live-meta"
-        >
-          {t(lang, 'drive.idle.liveMeta', {
-            role: t(lang, `drive.role.${live.role}` as MsgId),
-            corridor: live.corridor === 'auto' ? t(lang, 'drive.corridor.auto') : live.corridor,
-          })}
-        </p>
+        {status !== 'running' && (
+          <button
+            type="button"
+            onClick={onTestMode}
+            data-testid="drive-test-mode"
+            className="mt-1 inline-flex min-h-11 items-center text-[14px] font-semibold text-d-muted underline underline-offset-4"
+          >
+            {ds(lang, 'testMode')}
+          </button>
+        )}
       </div>
     );
   }

@@ -9,6 +9,7 @@ import { useSensorStore } from '../../live/sensorHub';
 import { useLiveSettings, type LiveSettings } from '../../live/settings';
 import { PreflightList, usePreflightRows } from '../live/PreflightPanel';
 import { Sheet } from './Sheet';
+import { ds } from './strings';
 import type { VoiceStatus } from '../../lib/audio/AudioQueue';
 
 function Choice<T extends string>({
@@ -63,7 +64,11 @@ const MODE_HINT: Record<LiveSettings['mode'], string> = {
   NORMAL: 'Real thresholds (hard braking from 29 km/h, stops after highway speed).',
 };
 
-/** Live session setup + pre-flight checklist; Start when all green (or anyway, with a warning). */
+/**
+ * Developer test mode: road, thresholds (Field / Walking / Normal) and the full pre-flight list.
+ * Drivers use the one-tap Start journey instead. There is no role choice: every phone reports its
+ * own stops and is warned about stops ahead.
+ */
 export function LiveSheet({
   lang,
   voice,
@@ -96,7 +101,7 @@ export function LiveSheet({
   const starting = phase === 'starting';
   return (
     <Sheet
-      title={t(lang, 'drive.prepareLive')}
+      title={ds(lang, 'testMode')}
       onClose={onClose}
       testId="live-sheet"
       footer={
@@ -155,16 +160,6 @@ export function LiveSheet({
         ]}
       />
       <p className="-mt-2 mb-3 text-[13px] text-d-muted">{MODE_HINT[settings.mode]}</p>
-      <Choice
-        legend="This phone is the"
-        name="role"
-        value={settings.role}
-        onChange={(v) => settings.set({ role: v })}
-        options={[
-          { value: 'LEAD', label: 'Lead (stops)' },
-          { value: 'FOLLOWER', label: 'Follower (warned)' },
-        ]}
-      />
       <h3 className="mt-2 text-[14px] font-semibold uppercase tracking-wide text-d-muted">
         Pre-flight check
       </h3>

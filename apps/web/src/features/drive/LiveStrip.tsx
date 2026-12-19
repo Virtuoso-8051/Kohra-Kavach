@@ -11,6 +11,7 @@ export function LiveStrip({ lang }: { lang: Lang }) {
   const stats = useLiveStore((s) => s.stats);
   const corridor = useLiveStore((s) => s.corridor);
   const nearby = useTrafficStore((s) => s.vehicles.length);
+  const roadNearby = useLiveStore((s) => s.roadNearby);
   if (!stats || !corridor) return null;
   const pos = stats.position;
   const cw = pos ? carriagewayOf(corridor, pos.cw) : undefined;
@@ -24,14 +25,17 @@ export function LiveStrip({ lang }: { lang: Lang }) {
       data-telemetry={stats.telemetrySent}
       data-reports={stats.reportsSent}
       data-nearby={nearby}
+      data-road-nearby={roadNearby === false ? 'no' : 'yes'}
     >
       <MapPin className="size-4 shrink-0 text-d-accent" aria-hidden />
       <span className="min-w-0 truncate">
         {pos && cw
           ? `${cw.towards} · km ${formatKm(pos.chainageM)}${pos.manual ? ' (manual)' : ''}`
-          : stats.fixes === 0
-            ? t(lang, 'drive.searchingRoad')
-            : t(lang, 'drive.offRoad', { road: corridor.name })}
+          : roadNearby === false
+            ? ds(lang, 'noRoad')
+            : stats.fixes === 0
+              ? t(lang, 'drive.searchingRoad')
+              : t(lang, 'drive.offRoad', { road: corridor.name })}
       </span>
       {nearby > 0 && (
         <span

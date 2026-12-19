@@ -6,6 +6,7 @@
 import { create } from 'zustand';
 import type { RuntimeConfig } from '@kk/core/protocol';
 import { bus } from '../../lib/events/bus';
+import type { SessionMeta } from '../../lib/recorder';
 import { shutdownLive, startLive, stopLive } from '../../live/session';
 import type { LiveSettings } from '../../live/settings';
 import type { DriveFrame } from './types';
@@ -41,9 +42,10 @@ export async function startLiveDrive(
   return ok;
 }
 
-export async function stopLiveDrive(): Promise<void> {
+/** End the journey; resolves with the saved recording (its chunks upload in the background). */
+export async function stopLiveDrive(): Promise<SessionMeta | null> {
   useDriveStore.setState({ status: 'idle', frame: null });
-  await stopLive();
+  return stopLive();
 }
 
 /** Leaving the page ends the session. */

@@ -395,3 +395,29 @@
     bottom: auto;
   }
 }
+
+/* Too close to the vehicle ahead: blinking red ring around the bottom strip. */
+.kk-drive .kk-strip.kk-alarm {
+  box-shadow:
+    0 0 0 4px var(--d-critical),
+    0 0 26px 6px rgb(229 72 77 / 0.65);
+  animation: kk-alarm-ring 0.9s steps(2, jump-none) infinite;
+}
+@keyframes kk-alarm-ring {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 4px var(--d-critical),
+      0 0 26px 6px rgb(229 72 77 / 0.65);
+  }
+  50% {
+    box-shadow:
+      0 0 0 4px rgb(229 72 77 / 0.15),
+      0 0 0 0 transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kk-drive .kk-strip.kk-alarm {
+    animation: none;
+  }
+}

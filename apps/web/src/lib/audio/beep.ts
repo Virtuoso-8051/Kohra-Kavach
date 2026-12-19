@@ -26,3 +26,17 @@ export function beep(durationMs = 300, frequencyHz = 2000): void {
     /* audio unavailable: the flash still marks the frame */
   }
 }
+
+/** Create / resume the audio context inside a tap so later warning beeps can sound. */
+export function primeBeep(): void {
+  try {
+    const AC =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return;
+    ctx ??= new AC();
+    if (ctx.state === 'suspended') void ctx.resume();
+  } catch {
+    /* audio unavailable */
+  }
+}

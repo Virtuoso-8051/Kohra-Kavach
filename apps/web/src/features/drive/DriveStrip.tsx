@@ -15,6 +15,8 @@ export function DriveStrip({
   safeSpeedMps,
   chips,
   action,
+  safety = null,
+  alarm = false,
 }: {
   lang: Lang;
   speedMps: number;
@@ -22,6 +24,10 @@ export function DriveStrip({
   chips: ReactNode;
   /** Stop button while driving (inline on the speed row). */
   action: ReactNode;
+  /** Safe / safe-distance chip while a journey runs. */
+  safety?: ReactNode;
+  /** Too close: blinking red ring around the strip. */
+  alarm?: boolean;
 }) {
   const kmh = Math.round(mpsToKmh(Math.max(0, speedMps)));
   const safeKnown = Number.isFinite(safeSpeedMps);
@@ -29,10 +35,15 @@ export function DriveStrip({
   const over = safeKmh !== null && kmh > safeKmh;
   return (
     <div
-      className="kk-glass kk-strip flex flex-col gap-2 rounded-[22px] p-2.5"
+      className={cn(
+        'kk-glass kk-strip flex flex-col gap-2 rounded-[22px] p-2.5',
+        alarm && 'kk-alarm',
+      )}
       data-testid="drive-strip"
       data-over={over ? 'yes' : 'no'}
+      data-alarm={alarm ? 'yes' : 'no'}
     >
+      {safety}
       <div className="flex items-center gap-3">
         <div
           className="flex shrink-0 flex-col pl-1.5 leading-none"

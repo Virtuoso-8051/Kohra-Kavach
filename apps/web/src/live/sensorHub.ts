@@ -20,6 +20,8 @@ export interface SensorState {
     headingSeen: boolean;
     last: RecGpsLine | null;
     error: string | null;
+    /** GeolocationPositionError code of the last error (1 denied, 2 unavailable, 3 timeout). */
+    errorCode: number | null;
   };
   motion: {
     supported: boolean;
@@ -42,6 +44,7 @@ const initial = (): SensorState => ({
     headingSeen: false,
     last: null,
     error: null,
+    errorCode: null,
   },
   motion: {
     supported: typeof window !== 'undefined' && 'DeviceMotionEvent' in window,
@@ -98,6 +101,17 @@ class SensorHub {
     await this.startMotion();
   }
 
+  /**
+   * Ask for location again (call from a tap): after a denial or with location switched off the
+   * running watch never recovers by itself, so it is replaced.
+   */
+  restartGps(): void {
+    if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);
+    this.watchId = null;
+    this.setGps({ error: null, errorCode: null });
+    this.startGps();
+  }
+
   stop(): void {
     if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);
     this.watchId = null;
@@ -126,6 +140,7 @@ class SensorHub {
           headingSeen: g.headingSeen || fix.headingDeg !== null,
           last: fix,
           error: null,
+          errorCode: null,
         });
         for (const fn of [...this.gpsListeners]) {
           try {
@@ -137,6 +152,7 @@ class SensorHub {
       },
       (err) =>
         this.setGps({
+          errorCode: err.code,
           error:
             err.code === err.PERMISSION_DENIED
               ? 'Location permission denied: allow location for this site'

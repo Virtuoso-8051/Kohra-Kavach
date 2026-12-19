@@ -20,7 +20,7 @@ test.describe('drive mode (map-first, idle)', () => {
 
     const start = page.getByTestId('drive-start');
     await expect(start).toBeVisible();
-    await expect(start).toContainText('Check phone and start');
+    await expect(start).toContainText('Start journey');
     expect((await start.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(72);
 
     await expect(page.getByTestId('source-toggle')).toHaveCount(0);
@@ -44,34 +44,55 @@ test.describe('drive mode (map-first, idle)', () => {
     }
   });
 
-  test('idle banner explains the live drive with role and road', async ({ page }) => {
+  test('idle banner explains the one-tap journey, with a small test-mode link', async ({
+    page,
+  }) => {
     await page.goto('/drive?transport=loopback');
     const card = page.getByTestId('hazard-card');
     await expect(card).toHaveAttribute('data-state', 'idle');
-    await expect(card).toContainText(
-      'Live mode: real GPS and motion. Tap Check phone and start. Recording starts automatically.',
-    );
-    await expect(page.getByTestId('idle-live-meta')).toContainText('Role:');
+    await expect(card).toContainText('One tap: Kohra Kavach finds your road');
+    await expect(card).not.toContainText('Role');
+    await expect(page.getByTestId('drive-test-mode')).toBeVisible();
     await expect(card).not.toContainText('Scripted demo');
   });
 
-  test('Start opens the pre-flight sheet with mode and role choices', async ({ page }) => {
+  test('Test mode opens the developer sheet with road and mode, and no role choice', async ({
+    page,
+  }) => {
     await page.goto('/drive?transport=loopback');
-    await page.getByTestId('drive-start').click();
+    await page.getByTestId('drive-test-mode').click();
     const sheet = page.getByTestId('live-sheet');
     await expect(sheet).toBeVisible();
-    for (const id of ['mode-FIELD', 'mode-WALKING', 'mode-NORMAL', 'role-LEAD', 'role-FOLLOWER'])
+    await expect(sheet.getByRole('dialog')).toHaveAccessibleName('Test mode');
+    for (const id of ['mode-FIELD', 'mode-WALKING', 'mode-NORMAL', 'corridor-auto'])
       await expect(page.getByTestId(id)).toBeAttached();
+    await expect(page.locator('[data-testid^="role-"]')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(sheet).toHaveCount(0);
+  });
+
+  test('location blocked: Start journey shows how to allow it, not the pre-flight sheet', async ({
+    page,
+    context,
+  }) => {
+    await context.clearPermissions();
+    await page.goto('/drive?transport=loopback');
+    await page.getByTestId('drive-start').click();
+    const help = page.getByTestId('location-help');
+    await expect(help).toBeVisible({ timeout: 25_000 });
+    await expect(help.locator('[data-problem]')).toHaveAttribute('data-problem', /denied|off/);
+    await expect(help).toContainText('Location');
+    await expect(page.getByTestId('live-sheet')).toHaveCount(0);
+    await expect(page.getByTestId('drive-stop')).toHaveCount(0);
+    await expect(page.getByTestId('location-retry')).toBeVisible();
   });
 
   test('language toggle switches the driver text to Hindi', async ({ page }) => {
     await page.goto('/drive?transport=loopback');
     await page.getByTestId('lang-hi').click();
-    await expect(page.getByTestId('drive-start')).toContainText('फ़ोन जाँचें और शुरू करें');
+    await expect(page.getByTestId('drive-start')).toContainText('यात्रा शुरू करें');
     await page.getByTestId('lang-en').click();
-    await expect(page.getByTestId('drive-start')).toContainText('Check phone and start');
+    await expect(page.getByTestId('drive-start')).toContainText('Start journey');
   });
 
   test('the palette button switches to the night palette and back to day', async ({ page }) => {
