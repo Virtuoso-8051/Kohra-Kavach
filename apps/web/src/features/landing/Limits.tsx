@@ -59,7 +59,7 @@ const LIMITS = [
 
 export function Limits() {
   return (
-    <Section id="limits" index={5} label="Honest limits" tint="sky" labelledBy="limits-title">
+    <Section id="limits" index={4} label="Honest limits" tint="sky" labelledBy="limits-title">
       <Reveal>
         <SectionTitle id="limits-title">
           What it can&apos;t do. <span className="text-ink-400">And what we do about it.</span>

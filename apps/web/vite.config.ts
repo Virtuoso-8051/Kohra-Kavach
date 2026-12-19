@@ -161,6 +161,16 @@ export default defineConfig({
             },
           },
           {
+            // Landing-page 3D vehicle models (CC0): immutable, cache first.
+            urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith('/models/'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'kk-models',
+              expiration: { maxEntries: 16 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
             urlPattern: ({ url, sameOrigin }) =>
               sameOrigin && url.pathname.startsWith('/corridors/'),
             // Network first (fresh geometry), cached copy when offline in the car.

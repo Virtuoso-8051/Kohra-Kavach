@@ -15,32 +15,30 @@ test.beforeAll(() => {
   if (dir) mkdirSync(dir, { recursive: true });
 });
 
-test('landing v2 (desktop)', async ({ page }) => {
+test('landing v3 (desktop)', async ({ page }) => {
+  test.setTimeout(240_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await expect(page.getByTestId('hero-scene')).toBeVisible();
-  await page.waitForTimeout(6500); // preloader, headline reveal and a few seconds of the 3D loop
-  await page.screenshot({ path: shot('v2-hero') });
-  await page.mouse.wheel(0, 360);
-  await page.waitForTimeout(2500);
-  await page.screenshot({ path: shot('v2-hero-scene') });
-  await page.goto('/#story');
-  await page.waitForTimeout(500);
-  await page.getByTestId('how-step-3').click();
-  await page.waitForTimeout(3500);
-  await page.screenshot({ path: shot('v2-story') });
+  await page.waitForTimeout(6500); // preloader, headline reveal and a few seconds of the cruising shot
+  await page.screenshot({ path: shot('v3-landing-hero') });
+  for (const i of [2, 3, 4, 5, 6]) {
+    await page.getByTestId(`how-step-${i}`).click();
+    await page.waitForTimeout(6000);
+    await page.screenshot({ path: shot(`v3-landing-step${i}`) });
+  }
   await page.goto('/#safe-speed');
   await page.getByTestId('visibility-slider').fill('50');
   await page.locator('#safe-speed').scrollIntoViewIfNeeded();
   await page.waitForTimeout(3000);
-  await page.locator('#safe-speed').screenshot({ path: shot('v2-safe-speed') });
+  await page.locator('#safe-speed').screenshot({ path: shot('v3-landing-safe-speed') });
   await page.locator('#aws').scrollIntoViewIfNeeded();
   await page.getByTestId('node-iot').hover();
   await page.waitForTimeout(1800);
-  await page.locator('#aws').screenshot({ path: shot('v2-aws') });
+  await page.locator('#aws').screenshot({ path: shot('v3-landing-aws') });
   await page.locator('#limits').scrollIntoViewIfNeeded();
   await page.waitForTimeout(1500);
-  await page.locator('#limits').screenshot({ path: shot('v2-limits') });
+  await page.locator('#limits').screenshot({ path: shot('v3-landing-limits') });
 });
 
 test.describe('phone', () => {

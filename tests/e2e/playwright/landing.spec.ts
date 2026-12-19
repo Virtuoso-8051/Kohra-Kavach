@@ -59,20 +59,80 @@ test.describe('landing page', () => {
     await expect(section.getByText('Draft AIS-230', { exact: true })).toBeVisible();
   });
 
-  test('how it works: the four story steps follow the scroll and can be selected', async ({
+  test('one 3D simulation: six story steps follow the scroll and can be selected', async ({
     page,
   }) => {
     await page.goto('/#story');
     await expect(page.getByTestId('how-step-1')).toHaveAttribute('aria-pressed', 'true');
+    // The hero and the story are the same scene: exactly one 3D canvas on the page.
+    await expect(page.getByRole('img', { name: /3D simulation: cars cruise in fog/ })).toHaveCount(
+      1,
+    );
+    await expect(page.getByTestId('story')).toBeVisible();
     await page.getByTestId('how-step-3').click();
     await expect(page.getByTestId('how-step-3')).toHaveAttribute('aria-pressed', 'true', {
       timeout: 15_000,
     });
-    await expect(page.getByRole('img', { name: /Scroll-driven 3D story/ })).toBeVisible();
+    await expect(page.getByText('A queue forms')).toBeVisible();
+    await page.getByTestId('how-step-4').click();
+    await expect(page.getByText('The phone pulses to AWS IoT Core')).toBeVisible({
+      timeout: 15_000,
+    });
+    await page.getByTestId('how-step-6').click();
+    await expect(page.getByTestId('how-step-6')).toHaveAttribute('aria-pressed', 'true', {
+      timeout: 15_000,
+    });
+    await expect(page.getByText('Followers stop with room to spare')).toBeVisible();
+  });
+
+  test('the vehicle models load and the scene renders without errors', async ({ page }) => {
+    const bad: string[] = [];
+    page.on('pageerror', (e) => bad.push(e.message));
+    page.on('response', (r) => {
+      if (r.url().includes('/models/') && !r.ok()) bad.push(`${r.status()} ${r.url()}`);
+    });
+    const models = page.waitForResponse((r) => r.url().endsWith('/models/sedan.glb'));
+    await page.goto('/');
+    expect((await models).ok()).toBe(true);
+    await page.waitForTimeout(1500);
+    expect(bad).toEqual([]);
+  });
+
+  test('reduced motion: no pinned scroll, steps still switch the frozen scene', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ reducedMotion: 'reduce' });
+    const page = await context.newPage();
+    await page.goto('/#story');
+    await expect(page.getByTestId('how-step-1')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('how-step-5').click();
+    await expect(page.getByTestId('how-step-5')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByText('A warning wave runs back')).toBeVisible();
+    const h = await page.getByTestId('story').evaluate((el) => el.getBoundingClientRect().height);
+    expect(h).toBeLessThan(1200);
+    await context.close();
+  });
+
+  test('without WebGL the steps and the safe-speed slider still work', async ({ browser }) => {
+    const context = await browser.newContext();
+    await context.addInitScript(() => {
+      const orig = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string) {
+        if (/webgl/.test(kind)) return null;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return (orig as any).apply(this, arguments);
+      } as typeof orig;
+    });
+    const page = await context.newPage();
+    await page.goto('/');
+    await expect(page.getByText(/3D simulation needs WebGL/)).toBeVisible();
     await page.getByTestId('how-step-4').click();
     await expect(page.getByTestId('how-step-4')).toHaveAttribute('aria-pressed', 'true', {
       timeout: 15_000,
     });
+    await page.getByTestId('hero-visibility').fill('50');
+    await expect(page.getByTestId('hero-safe-speed')).toHaveText('54');
+    await context.close();
   });
 
   test('the architecture diagram explains a service on hover', async ({ page }) => {
@@ -87,6 +147,12 @@ test.describe('landing page', () => {
     await expect(page.getByTestId('aws-detail')).toContainText('Hindi and English voice clips');
     await page.getByTestId('aws-sfn').focus();
     await expect(page.getByTestId('aws-detail')).toContainText('Monte Carlo');
+  });
+
+  test('footer credits the CC0 vehicle models', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByTestId('footer-credits')).toContainText('Kenney');
+    await expect(page.getByTestId('footer-credits')).toContainText('CC0');
   });
 
   test('footer links to the GitHub repository', async ({ page }) => {

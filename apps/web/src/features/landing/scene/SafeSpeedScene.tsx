@@ -1,9 +1,9 @@
 import { Html } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
-import { useRef } from 'react';
+import { Suspense, useRef } from 'react';
 import * as THREE from 'three';
 import { LazyCanvas } from './LazyCanvas';
-import { FogController, Lights, ParkedCar, Road } from './world';
+import { FogController, Lights, ParkedCar, Road, WetEnvironment } from './world';
 
 /** Scene units per metre: 300 m of road is 36 units. */
 const K = 0.12;
@@ -107,12 +107,13 @@ function SafeSpeed({
   return (
     <>
       <FogController visibilityM={input.visibilityM} snap={frozen} unitsPerM={K * 4} />
+      <WetEnvironment />
       <Lights />
-      <group scale={[1, 1, 1]}>
-        <Road lite={lite} />
-      </group>
-      <ParkedCar color="#e8eef8" x={LANE_SAFE} z={2.2} />
-      <ParkedCar color="#2d6cdf" x={LANE_LIMIT} z={2.2} />
+      <Road lite={lite} follow={false} />
+      <Suspense fallback={null}>
+        <ParkedCar model="suv" color="#e9ecf1" x={LANE_SAFE} z={2.6} />
+        <ParkedCar model="sedan" color="#2a4a8f" x={LANE_LIMIT} z={2.6} />
+      </Suspense>
       <Bar color="#86e0a8" emissive="#16a34a" meshRef={refs.safeReact} />
       <Bar color="#16a34a" emissive="#0c7a35" meshRef={refs.safeBrake} />
       <Bar color="#c3ccd9" emissive="#6a7788" meshRef={refs.limReact} />
@@ -140,7 +141,9 @@ function SafeSpeed({
             You see {Math.round(input.visibilityM)} m
           </div>
         </Html>
-        <ParkedCar kind="truck" color="#f4f6fa" x={LANE_LIMIT} z={-7} />
+        <Suspense fallback={null}>
+          <ParkedCar model="truck" color="#2563b8" x={LANE_LIMIT} z={-7} />
+        </Suspense>
       </group>
       <Html position={[LANE_SAFE - 1.2, 1.8, 6]} center style={{ pointerEvents: 'none' }}>
         <div className="whitespace-nowrap rounded-md bg-safe-strong px-2.5 py-1 text-[13px] font-semibold text-white">
