@@ -13,16 +13,29 @@ interface UpdateStore {
   needRefresh: boolean;
   /** Activates the waiting worker and reloads. Set once the worker is registered. */
   apply: (() => Promise<void>) | null;
+  /**
+   * A journey is running: no update toast (it would cover the Drive controls) and no reload of any
+   * kind until it ends. Set by the Drive page.
+   */
+  hold: boolean;
   setNeedRefresh: (v: boolean) => void;
   setApply: (fn: (() => Promise<void>) | null) => void;
+  setHold: (v: boolean) => void;
 }
 
 export const useUpdateStore = create<UpdateStore>((set) => ({
   needRefresh: false,
   apply: null,
+  hold: false,
   setNeedRefresh: (needRefresh) => set({ needRefresh }),
   setApply: (apply) => set({ apply }),
+  setHold: (hold) => set({ hold }),
 }));
+
+/** The update toast is shown only with a waiting build and no journey running. */
+export function showUpdatePrompt(needRefresh: boolean, hold: boolean): boolean {
+  return needRefresh && !hold;
+}
 
 /**
  * Starts the periodic and on-visibility update checks for a registration. Returns a cleanup function.

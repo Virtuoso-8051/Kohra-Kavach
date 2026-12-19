@@ -6,7 +6,7 @@
  */
 import { ALERT_S, TRUCK_STOP_S } from './filmSim';
 
-export const FILM_END_S = 54;
+export const FILM_END_S = 45.6;
 
 export type BeatId = 'fog' | 'without' | 'reset' | 'how' | 'operator' | 'result';
 
@@ -17,12 +17,12 @@ export interface Beat {
 }
 
 export const BEATS: readonly Beat[] = [
-  { id: 'fog', t0: 0, t1: 7 },
-  { id: 'without', t0: 7, t1: 16.4 },
-  { id: 'reset', t0: 16.4, t1: 20 },
-  { id: 'how', t0: 20, t1: 38 },
-  { id: 'operator', t0: 38, t1: 46 },
-  { id: 'result', t0: 46, t1: FILM_END_S },
+  { id: 'fog', t0: 0, t1: 5 },
+  { id: 'without', t0: 5, t1: 12.9 },
+  { id: 'reset', t0: 12.9, t1: 16.5 },
+  { id: 'how', t0: 16.5, t1: 33 },
+  { id: 'operator', t0: 33, t1: 37.6 },
+  { id: 'result', t0: 37.6, t1: FILM_END_S },
 ];
 
 export function beatAt(t: number): Beat {
@@ -31,25 +31,40 @@ export function beatAt(t: number): Beat {
 }
 
 /** The scene swaps from the crash run to the Kohra Kavach run inside the white-out. */
-export const SWAP_S = 18;
+export const SWAP_S = 13.6;
+
+/** Where the camera cuts to each shot (film seconds). The first shot starts at 0. */
+export const CUTS = {
+  chase: 2.6,
+  truck: 5,
+  impact: 6.2,
+  pileup: 8.9,
+  detect: SWAP_S,
+  publish: 19.8,
+  fanout: 23.2,
+  spoken: 29.3,
+  stop: 31.4,
+  aerial: 33,
+  result: 37.6,
+} as const;
 
 type Knot = readonly [film: number, sim: number];
 
-/** Without Kohra Kavach the film runs in real time, 1.2 s into the simulation. */
-const WITHOUT_OFFSET_S = 1.2;
+/** Without Kohra Kavach the film runs in real time, 3.9 s into the simulation. */
+const WITHOUT_OFFSET_S = 3.9;
 
 /**
- * With Kohra Kavach: the truck comes to rest at 21.5 s; the next ten seconds of film cover the
- * three quarters of a second in which the alert is raised and delivered (slow motion); from 33.3 s
- * the queue brakes and stops at 1.5x.
+ * With Kohra Kavach: the truck comes to rest at 16.9 s; the next ten seconds of film cover the
+ * three quarters of a second in which the alert is raised and delivered (slow motion); after that
+ * the queue brakes and stops at 1.6x to 2x.
  */
 const WITH_KNOTS: readonly Knot[] = [
-  [SWAP_S, 4.5],
-  [21.5, TRUCK_STOP_S],
-  [31.2, ALERT_S],
-  [33.3, 8.2],
-  [38, 15.25],
-  [46, 27.25],
+  [SWAP_S, 4.8],
+  [16.9, TRUCK_STOP_S],
+  [27.2, ALERT_S],
+  [29.6, 8.2],
+  [CUTS.aerial, 13.64],
+  [CUTS.result, 22.9],
   [FILM_END_S, 33],
 ];
 
@@ -105,19 +120,22 @@ export interface Cue {
   readonly style: 'line' | 'title' | 'voice';
 }
 
-/** One line at a time, never overlapping. */
+/** One line at a time, never overlapping. Each line is on screen while it is spoken. */
 export const CUES: readonly Cue[] = [
-  { id: 'fog', t0: 0.6, t1: 6.7, style: 'line' },
-  { id: 'tooLate', t0: 7.1, t1: 11.3, style: 'line' },
-  { id: 'pileups', t0: 11.6, t1: 16.0, style: 'line' },
-  { id: 'reset', t0: 16.7, t1: 19.7, style: 'title' },
-  { id: 'detect', t0: 20.3, t1: 24.4, style: 'line' },
-  { id: 'publish', t0: 24.7, t1: 28.0, style: 'line' },
-  { id: 'fanout', t0: 28.3, t1: 32.3, style: 'line' },
-  { id: 'spoken', t0: 32.6, t1: 37.7, style: 'voice' },
-  { id: 'operator', t0: 38.3, t1: 45.7, style: 'line' },
-  { id: 'result', t0: 46.4, t1: 50.6, style: 'line' },
+  { id: 'fog', t0: 0.3, t1: 4.9, style: 'line' },
+  { id: 'tooLate', t0: 5.05, t1: 9.15, style: 'line' },
+  { id: 'pileups', t0: 9.3, t1: 12.95, style: 'line' },
+  { id: 'reset', t0: 13.1, t1: 16.6, style: 'title' },
+  { id: 'detect', t0: 16.75, t1: 19.75, style: 'line' },
+  { id: 'publish', t0: 19.9, t1: 24.65, style: 'line' },
+  { id: 'fanout', t0: 24.8, t1: 29.2, style: 'line' },
+  { id: 'spoken', t0: 29.35, t1: 32.95, style: 'voice' },
+  { id: 'operator', t0: 33.1, t1: 37.45, style: 'line' },
+  { id: 'result', t0: 37.6, t1: 43.25, style: 'line' },
 ];
+
+/** The wordmark is spoken at the very end; it has no subtitle (the name is on screen). */
+export const OUTRO_VOICE_S = 43.75;
 
 export function cueAt(t: number): Cue | null {
   for (const c of CUES) if (t >= c.t0 && t < c.t1) return c;
@@ -129,29 +147,33 @@ export type Window4 = readonly [number, number, number, number];
 
 export const FX = {
   /** Phone marker in the stopped truck. */
-  truckPhone: [21.5, 22.0, 37.6, 38.1],
-  gps: [21.9, 22.5, 25.0, 25.8],
-  labelDetect: [22.3, 22.8, 24.9, 25.4],
-  iotNode: [24.2, 25.0, 37.2, 38.0],
-  uplink: [24.9, 26.1, 37.2, 38.0],
-  labelIot: [25.6, 26.1, 32.2, 32.5],
-  labelLatency: [26.3, 26.8, 32.2, 32.5],
-  lambdaNode: [27.2, 27.8, 32.2, 32.5],
-  labelLambda: [27.8, 28.3, 32.2, 32.5],
-  downlinks: [28.5, 30.2, 32.2, 32.5],
-  followerPhones: [28.4, 28.9, 37.6, 38.1],
-  labelSame: [29.6, 30.1, 32.2, 32.5],
-  labelOther: [29.9, 30.4, 32.2, 32.5],
-  slowMo: [21.8, 22.3, 32.0, 32.5],
+  truckPhone: [16.9, 17.3, 32.7, 33.1],
+  gps: [17.1, 17.6, 19.4, 20.0],
+  labelDetect: [17.4, 17.8, 19.4, 19.8],
+  iotNode: [19.5, 20.2, 32.6, 33.0],
+  uplink: [20.0, 21.0, 32.6, 33.0],
+  labelIot: [20.8, 21.2, 29.0, 29.3],
+  labelLatency: [21.4, 21.8, 29.0, 29.3],
+  lambdaNode: [23.0, 23.5, 29.0, 29.3],
+  labelLambda: [23.5, 23.9, 29.0, 29.3],
+  downlinks: [25.0, 26.4, 29.0, 29.3],
+  /** The blue car's own beam stays for its close-up. */
+  heroLink: [25.0, 26.4, 31.0, 31.4],
+  followerPhones: [24.9, 25.3, 32.7, 33.1],
+  labelSame: [26.1, 26.5, 29.0, 29.3],
+  labelOther: [26.4, 26.8, 29.0, 29.3],
+  slowMo: [17.2, 17.6, 28.9, 29.3],
   /** Speaker waves and screen flash on the phones behind. */
-  speak: [32.6, 32.8, 37.2, 37.9],
-  wave: [33.2, 33.8, 38.6, 39.6],
-  incident: [38.6, 39.2, 45.6, 46.2],
-  email: [40.4, 42.0, 45.6, 46.2],
-  ack: [43.2, 43.7, 45.6, 46.2],
-  result: [46.5, 47.3, 50.5, 51.0],
-  outro: [51.0, 51.8, 99, 100],
-  whiteout: [16.4, 17.5, 18.5, 20.0],
+  speak: [29.4, 29.6, 32.6, 33.0],
+  wave: [29.8, 30.3, 33.6, 34.4],
+  incident: [33.3, 33.8, 37.2, 37.6],
+  email: [34.2, 35.4, 37.2, 37.6],
+  ack: [35.9, 36.3, 37.2, 37.6],
+  /** "Stopped with room to spare", over the standing queue in the aerial shot. */
+  labelGap: [35.4, 35.8, 37.1, 37.5],
+  result: [37.8, 38.5, 42.9, 43.3],
+  outro: [43.3, 44.0, 99, 100],
+  whiteout: [12.6, 13.3, 15.4, 16.6],
 } as const satisfies Record<string, Window4>;
 
 export type FxId = keyof typeof FX;

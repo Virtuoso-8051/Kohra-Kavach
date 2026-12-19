@@ -1,0 +1,162 @@
+{
+  "v": 1,
+  "endS": 45.6,
+  "voice": {
+    "service": "Amazon Polly",
+    "id": "Kajal",
+    "engine": "neural",
+    "languages": {
+      "en": "en-IN",
+      "hi": "hi-IN"
+    }
+  },
+  "tracks": {
+    "en": {
+      "file": "film-en.mp3",
+      "bytes": 456525,
+      "durationS": 45.6,
+      "lufs": -17.4,
+      "peakDb": -4
+    },
+    "hi": {
+      "file": "film-hi.mp3",
+      "bytes": 456525,
+      "durationS": 45.6,
+      "lufs": -17.4,
+      "peakDb": -4
+    }
+  },
+  "cues": [
+    {
+      "id": "fog",
+      "at": 0.4,
+      "slotS": 4.48,
+      "durS": {
+        "en": 4.721,
+        "hi": 4.523
+      },
+      "tempo": {
+        "en": 1.054,
+        "hi": 1.01
+      }
+    },
+    {
+      "id": "tooLate",
+      "at": 5.15,
+      "slotS": 3.98,
+      "durS": {
+        "en": 3.263,
+        "hi": 3.549
+      },
+      "tempo": {
+        "en": 1,
+        "hi": 1
+      }
+    },
+    {
+      "id": "pileups",
+      "at": 9.4,
+      "slotS": 3.53,
+      "durS": {
+        "en": 3.305,
+        "hi": 3.731
+      },
+      "tempo": {
+        "en": 1,
+        "hi": 1.057
+      }
+    },
+    {
+      "id": "reset",
+      "at": 13.2,
+      "slotS": 3.38,
+      "durS": {
+        "en": 3.384,
+        "hi": 3.666
+      },
+      "tempo": {
+        "en": 1.001,
+        "hi": 1.085
+      }
+    },
+    {
+      "id": "detect",
+      "at": 16.85,
+      "slotS": 2.88,
+      "durS": {
+        "en": 2.446,
+        "hi": 2.923
+      },
+      "tempo": {
+        "en": 1,
+        "hi": 1.015
+      }
+    },
+    {
+      "id": "publish",
+      "at": 20,
+      "slotS": 4.63,
+      "durS": {
+        "en": 4.95,
+        "hi": 4.778
+      },
+      "tempo": {
+        "en": 1.069,
+        "hi": 1.032
+      }
+    },
+    {
+      "id": "fanout",
+      "at": 24.9,
+      "slotS": 4.28,
+      "durS": {
+        "en": 3.686,
+        "hi": 3.827
+      },
+      "tempo": {
+        "en": 1,
+        "hi": 1
+      }
+    },
+    {
+      "id": "operator",
+      "at": 33.2,
+      "slotS": 4.23,
+      "durS": {
+        "en": 3.268,
+        "hi": 3.886
+      },
+      "tempo": {
+        "en": 1,
+        "hi": 1
+      }
+    },
+    {
+      "id": "result",
+      "at": 37.7,
+      "slotS": 5.53,
+      "durS": {
+        "en": 5.804,
+        "hi": 4.93
+      },
+      "tempo": {
+        "en": 1.05,
+        "hi": 1
+      }
+    },
+    {
+      "id": "outro",
+      "at": 43.75,
+      "slotS": 1.35,
+      "durS": {
+        "en": 0.994,
+        "hi": 0.994
+      },
+      "tempo": {
+        "en": 1,
+        "hi": 1
+      }
+    }
+  ],
+  "phoneVoiceAt": 29.8
+}

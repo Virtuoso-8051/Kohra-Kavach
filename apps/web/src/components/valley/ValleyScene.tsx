@@ -483,7 +483,8 @@ export default function ValleyScene({ lite, still }: { lite: boolean; still: boo
       <Highway lite={lite} />
       <Mist count={lite ? 7 : 14} />
       {!still && <Traffic n={lite ? 12 : 26} />}
-      <Rig progress={progress} still={still} chips />
+      {/* The floating value chips are off: they drifted over section headings. */}
+      <Rig progress={progress} still={still} chips={false} />
     </Canvas>
   );
 }

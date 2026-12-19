@@ -111,7 +111,7 @@ export function DiagPage() {
   const cleanup = useRef<(() => void) | null>(null);
   const realtimeStatus = useRealtimeStore((s) => s.status);
   const [preflightOn, setPreflightOn] = useState(false);
-  const voice = useVoice(false);
+  const voice = useVoice();
   const preflightRows = usePreflightRows(voice.status, wake);
   useEffect(() => () => void shutdownLive(), []);
 

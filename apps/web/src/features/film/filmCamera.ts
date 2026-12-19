@@ -5,7 +5,7 @@
  * ground shots are thick and the overview shots are thin enough to read. Pure functions of film time.
  */
 import { FIRST, HERO } from './filmSim';
-import { SWAP_S } from './timeline';
+import { CUTS } from './timeline';
 
 type V3 = readonly [number, number, number];
 
@@ -41,7 +41,7 @@ export const SHOTS: readonly Shot[] = [
     // Traffic comes out of the fog, headlamps first.
     id: 'approach',
     t0: 0,
-    t1: 3.7,
+    t1: CUTS.chase,
     anchor: HERO,
     sway: 0.03,
     ease: 'none',
@@ -54,8 +54,8 @@ export const SHOTS: readonly Shot[] = [
   {
     // Behind the blue car: tail lamps ahead dissolve into white.
     id: 'chase',
-    t0: 3.7,
-    t1: 7,
+    t0: CUTS.chase,
+    t1: CUTS.truck,
     anchor: HERO,
     sway: 0.04,
     ease: 'none',
@@ -68,8 +68,8 @@ export const SHOTS: readonly Shot[] = [
   {
     // The stopped truck, hazards flashing, seen from where the next driver will arrive.
     id: 'truck',
-    t0: 7,
-    t1: 8.6,
+    t0: CUTS.truck,
+    t1: CUTS.impact,
     anchor: null,
     sway: 0.02,
     ease: 'none',
@@ -81,8 +81,8 @@ export const SHOTS: readonly Shot[] = [
   {
     // Driver's view: the truck appears at 30 m. Too late.
     id: 'impact',
-    t0: 8.6,
-    t1: 11.5,
+    t0: CUTS.impact,
+    t1: CUTS.pileup,
     anchor: FIRST,
     sway: 0.05,
     ease: 'none',
@@ -95,8 +95,8 @@ export const SHOTS: readonly Shot[] = [
   {
     // Over the median, rising: one car after another runs into the back of the queue.
     id: 'pileup',
-    t0: 11.5,
-    t1: SWAP_S,
+    t0: CUTS.pileup,
+    t1: CUTS.detect,
     anchor: null,
     sway: 0.03,
     ease: 'out',
@@ -108,8 +108,8 @@ export const SHOTS: readonly Shot[] = [
   {
     // Same road, with Kohra Kavach: the truck stops facing us; its phone wakes up.
     id: 'detect',
-    t0: SWAP_S,
-    t1: 24.6,
+    t0: CUTS.detect,
+    t1: CUTS.publish,
     anchor: null,
     sway: 0.02,
     ease: 'both',
@@ -121,8 +121,8 @@ export const SHOTS: readonly Shot[] = [
   {
     // Rise with the message to the AWS node high above the road.
     id: 'publish',
-    t0: 24.6,
-    t1: 28.2,
+    t0: CUTS.publish,
+    t1: CUTS.fanout,
     anchor: null,
     sway: 0,
     ease: 'both',
@@ -134,8 +134,8 @@ export const SHOTS: readonly Shot[] = [
   {
     // Overview: the warning fans down to every phone behind; the other carriageway hears nothing.
     id: 'fanout',
-    t0: 28.2,
-    t1: 32.5,
+    t0: CUTS.fanout,
+    t1: CUTS.spoken,
     anchor: null,
     sway: 0,
     ease: 'both',
@@ -148,8 +148,8 @@ export const SHOTS: readonly Shot[] = [
   {
     // In the blue car, 300 m back: the phone speaks, the brake lamps come on.
     id: 'spoken',
-    t0: 32.5,
-    t1: 35.3,
+    t0: CUTS.spoken,
+    t1: CUTS.stop,
     anchor: HERO,
     sway: 0.03,
     ease: 'none',
@@ -162,8 +162,8 @@ export const SHOTS: readonly Shot[] = [
   {
     // The same angle as the pile-up: this time they stop.
     id: 'stop',
-    t0: 35.3,
-    t1: 38,
+    t0: CUTS.stop,
+    t1: CUTS.aerial,
     anchor: null,
     sway: 0.02,
     ease: 'none',
@@ -175,8 +175,8 @@ export const SHOTS: readonly Shot[] = [
   {
     // Up: the whole queue, standing, and the operator's side of the story.
     id: 'aerial',
-    t0: 38,
-    t1: 46,
+    t0: CUTS.aerial,
+    t1: CUTS.result,
     anchor: null,
     sway: 0,
     ease: 'both',
@@ -184,8 +184,8 @@ export const SHOTS: readonly Shot[] = [
   },
   {
     id: 'result',
-    t0: 46,
-    t1: 56,
+    t0: CUTS.result,
+    t1: CUTS.result + 10,
     anchor: null,
     sway: 0,
     ease: 'out',

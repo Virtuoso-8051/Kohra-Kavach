@@ -1,4 +1,3 @@
-import { Suspense, lazy } from 'react';
 import { Link } from 'react-router';
 import { Badge } from '../../components/Badge';
 import { Button } from '../../components/Button';
@@ -6,15 +5,12 @@ import { WordReveal } from '../../components/Reveal';
 import { useBootStore } from '../../lib/boot';
 import { useLiveStatus } from './useLiveStatus';
 
-/** The explainer film brings three.js with it, so it loads after the headline has painted. */
-const ExplainerFilm = lazy(() => import('../film/ExplainerFilm'));
-
 export function Hero() {
   const introReady = useBootStore((s) => s.introReady);
 
   return (
     <section className="relative overflow-x-clip" aria-labelledby="hero-title">
-      <div className="relative mx-auto max-w-[1320px] px-5 pb-5 pt-6 sm:px-8 sm:pt-10">
+      <div className="relative mx-auto max-w-[1320px] px-5 pb-2 pt-6 sm:px-8 sm:pt-10">
         <LiveStatusPill />
         <div className="grid items-end gap-x-12 gap-y-6 lg:grid-cols-[minmax(0,8fr)_minmax(0,3.6fr)]">
           <WordReveal
@@ -36,23 +32,6 @@ export function Hero() {
                 Watch how it works
               </Button>
             </div>
-          </div>
-        </div>
-      </div>
-
-      {/* The one simulation on the page: the 54 second film that explains the whole idea. */}
-      <div id="story" className="scroll-mt-20" data-testid="story">
-        <div className="mx-auto max-w-[1320px] px-3 pb-6 sm:px-8">
-          {/* No backdrop-filter here: it would trap the film's full-window cinema mode inside this box. */}
-          <div
-            className="rounded-[22px] bg-white/60 p-2 shadow-[0_1px_0_rgb(255_255_255/0.95)_inset,0_24px_60px_-24px_rgb(14_118_255/0.45),0_0_0_1px_rgb(14_118_255/0.12),0_0_46px_rgb(14_118_255/0.14)] sm:p-3"
-            data-testid="hero-scene"
-          >
-            <Suspense
-              fallback={<div className="aspect-video animate-pulse rounded-[16px] bg-[#d5dde6]" />}
-            >
-              <ExplainerFilm />
-            </Suspense>
           </div>
         </div>
       </div>

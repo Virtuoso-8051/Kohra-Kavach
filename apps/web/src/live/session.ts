@@ -27,6 +27,7 @@ import {
   type SessionMeta,
 } from '../lib/recorder';
 import { ClockSync, timeFetcher } from './clockSync';
+import { CoLocationTracker, type CoLocationMe } from './coLocation';
 import { CorridorSwitcher } from './corridorAuto';
 import { LivePipeline, type LiveMode, type LiveStats } from './pipeline';
 import { MotionBatcher } from './samples';
@@ -315,7 +316,12 @@ export async function startLive(
       onDetect: (ev, published) =>
         useLiveStore.setState({ detect: { kind: ev.kind, published, atMs: Date.now() } }),
     });
-    traffic = new TrafficWatcher({ corridor: c, sid, transport });
+    traffic = new TrafficWatcher({
+      corridor: c,
+      sid,
+      transport,
+      serverNow: clockForPipeline.serverNow,
+    });
   };
   attach(corridor, cwOverride);
   attachCorridor = (c) => {
@@ -379,7 +385,11 @@ export async function startLive(
       if (!autoRoad || fix.tMs - lastCheckMs < AUTO_ROAD_CHECK_MS) return;
       lastCheckMs = fix.tMs;
       const next = switcher.update(candidates, useLiveStore.getState().corridor?.id ?? null, fix);
-      if (next) attachCorridor?.(next);
+      if (next) {
+        attachCorridor?.(next);
+        // The new road's pipeline starts from this fix, not from the next one a second later.
+        pipeline?.onGps(fix);
+      }
     }),
     sensorHub.onMotion((tMs, v) => {
       const batch = batcher?.add(tMs, v);
@@ -388,16 +398,36 @@ export async function startLive(
     }),
   ];
   let n = 0;
+  let lastChainage: number | null = null;
+  // Walking pace (all below the 1.5 m/s speed test) cannot tell two people apart: no merging.
+  const coTracker = settings.mode === 'WALKING' ? null : new CoLocationTracker();
   tickTimer = setInterval(() => {
     const p = pipeline;
     const tw = traffic;
     if (!p || !tw) return;
     try {
+      // Phones in my own vehicle (two phones in one car): never an alarm source, decided before
+      // the alert is evaluated so not even one frame can sound for them.
+      const before = p.stats();
+      const vehicles0 = tw.list(lastChainage);
+      const co =
+        coTracker?.update(
+          coLocationMe(before.position, lastChainage, before.speedMps),
+          vehicles0,
+          Date.now(),
+        ) ?? new Set<string>();
+      p.setCoLocated(co);
       const frame = p.tick();
       bus.emit({ type: 'frame', tMs: Date.now(), frame });
       const pos = p.stats().position;
+      lastChainage = pos ? frame.chainageM : null;
       tw.follow(pos);
-      useTrafficStore.setState({ vehicles: tw.list(frame.chainageM), bands: tw.bands });
+      useTrafficStore.setState({
+        vehicles: tw
+          .list(frame.chainageM)
+          .map((v) => (co.has(v.sid) ? { ...v, coLocated: true } : v)),
+        bands: tw.bands,
+      });
       if (n++ % 2 === 0) useLiveStore.setState({ stats: p.stats() });
     } catch (err) {
       console.error('[live] tick failed', err);
@@ -417,6 +447,25 @@ export async function startLive(
     syncs: 0,
   });
   return true;
+}
+
+/** My position for the co-location test: the latest fix, matched road and extrapolated chainage. */
+function coLocationMe(
+  pos: { cw: string } | null,
+  chainageM: number | null,
+  speedMps: number,
+): CoLocationMe | null {
+  const fix = useSensorStore.getState().gps.last;
+  if (!fix) return null;
+  return {
+    lat: fix.lat,
+    lon: fix.lon,
+    cw: pos && chainageM !== null ? pos.cw : null,
+    chainageM: pos ? chainageM : null,
+    speedMps,
+    headingDeg: fix.headingDeg,
+    accuracyM: fix.accuracyM,
+  };
 }
 
 /**

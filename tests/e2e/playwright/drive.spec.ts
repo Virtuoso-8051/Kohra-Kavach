@@ -75,7 +75,8 @@ test.describe('drive mode (map-first, idle)', () => {
     await page.getByTestId('road-option-nodal-zone-1').click();
     await expect(sheet).toHaveCount(0);
     await expect(chip).toHaveAttribute('data-choice', 'nodal-zone-1');
-    await expect(chip).toContainText('Nodal Zone 1');
+    // The zone shows its display name (generic road names), never 'Automatic'.
+    await expect(chip).not.toContainText('Automatic');
     await chip.click();
     await page.getByTestId('road-option-auto').click();
     await expect(chip).toHaveAttribute('data-choice', 'auto');

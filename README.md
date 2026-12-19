@@ -10,7 +10,7 @@ Built for WeMakeDevs **Winter Hacks** (17-20 Dec 2026), run entirely on AWS.
 
 | Try this | Where |
 |---|---|
-| The story in 54 seconds: fog, a truck stops, the pile-up, then the same fog with Kavach and how the warning travels through AWS | [home page](https://main.d25ilx3ub7036y.amplifyapp.com/), the film plays when it is on screen (add `?cinema=1` for a clean 16:9 frame; `npm run film -w @kk/web` renders it frame by frame to an MP4) |
+| The story in 45 seconds, with narration: fog, a truck stops, the pile-up, then the same fog with Kavach and how the warning travels through AWS | [home page](https://main.d25ilx3ub7036y.amplifyapp.com/#story), section 02; the film plays when it is on screen (add `?cinema=1` for a clean 16:9 frame; `npm run film -w @kk/web` renders it frame by frame to an MP4 with sound) |
 | 300 simulated vehicles through the real AWS pipeline | [`/control`](https://main.d25ilx3ub7036y.amplifyapp.com/control), press **Run Ghost Fleet** |
 | The driver's screen | [`/drive`](https://main.d25ilx3ub7036y.amplifyapp.com/drive) on a phone (location permission needed) |
 | 16,800 simulated fog crashes, with confidence intervals | `/lab`, **Monte Carlo** tab |
@@ -154,7 +154,7 @@ Other paths: **flow** (telemetry, Kinesis, flow Lambda, retained flow state), **
 | **Amazon CloudWatch** and **AWS X-Ray** | Alert-latency metrics (fast and confirm) written straight from IoT Rules; logs and traces for the Lambdas and workflows. |
 | **AWS CDK / CloudFormation / IAM** | Seven stacks (`KkWeb`, `KkData`, `KkRealtime`, `KkMaps`, `KkWorkflows`, `KkApi`, `KkPipeline`), least-privilege role per function, cdk-nag checks, every resource tagged `project=kohra-kavach`. `cdk destroy` removes everything. |
 
-Not used on purpose: EC2, VPC and NAT, load balancers, RDS, OpenSearch, SageMaker. It is fully serverless, so nothing idles.
+Not used on purpose: EC2, VPC and NAT, load balancers, RDS, OpenSearch, SageMaker. It is serverless apart from one small Kinesis shard, so almost nothing sits idle.
 
 Designed but not deployed in this submission: an operator incident workflow (acknowledge, escalate, after-action report) and email alerts. The `IncidentOpened` events it would consume are already emitted.
 
@@ -283,6 +283,7 @@ Everything is serverless and pay-per-use. The Kinesis shard is the only always-o
 - 3D vehicle models: **Kenney Car Kit**, CC0.
 - Explainer film sky: **Kloofendal Misty Morning (Pure Sky)** HDRI by Greg Zaal, [Poly Haven](https://polyhaven.com/a/kloofendal_misty_morning_puresky), CC0.
 - Explainer film road surface: **Asphalt 02** textures by Rob Tuytel, [Poly Haven](https://polyhaven.com/a/asphalt_02), CC0. The film's vehicles, road furniture and effects are built in code (no third-party models).
+- Explainer film sound: narration by **Amazon Polly** (voice Kajal, neural, English and Hindi); the phone's spoken alert is the app's own Polly voice clips; the ambience and effects (road bed, impacts, chimes, whoosh) are synthesised with ffmpeg by `apps/web/scripts/build-film-audio.ts` (no third-party recordings).
 - Fonts: Archivo, JetBrains Mono, Noto Sans Devanagari (SIL Open Font License) via Fontsource.
 - Fog observations: aviationweather.gov METAR; weather model: Open-Meteo.
 - Open-source libraries: React, Vite, three.js, deck.gl, MapLibre GL, mqtt.js, Recharts, zod, AWS SDK and CDK.

@@ -1,13 +1,24 @@
 import { carriagewayOf } from '@kk/core/geo';
-import { MapPin } from 'lucide-react';
+import { MapPin, ShieldCheck } from 'lucide-react';
 import { formatKm } from '../../lib/format';
 import { t, type Lang } from '../../lib/i18n';
 import { useLiveStore } from '../../live/session';
 import { useTrafficStore } from '../../live/traffic';
 import { ds } from './strings';
 
-/** One glanceable pill under the banner: the road and direction I am matched to, and who is near. */
-export function LiveStrip({ lang }: { lang: Lang }) {
+/**
+ * One glanceable pill at the top: Kavach on (automatic road), the road direction and km I am
+ * matched to. Phones in my own vehicle are counted in the beacon's status row, never drawn as
+ * "Vehicle ahead".
+ */
+export function LiveStrip({
+  lang,
+  kavachOn = null,
+}: {
+  lang: Lang;
+  /** Automatic road choice with a match: the shield shows Kavach is on for this road. */
+  kavachOn?: { id: string; name: string } | null;
+}) {
   const stats = useLiveStore((s) => s.stats);
   const corridor = useLiveStore((s) => s.corridor);
   const nearby = useTrafficStore((s) => s.vehicles.length);
@@ -27,7 +38,20 @@ export function LiveStrip({ lang }: { lang: Lang }) {
       data-nearby={nearby}
       data-road-nearby={roadNearby === false ? 'no' : 'yes'}
     >
-      <MapPin className="size-4 shrink-0 text-d-accent" aria-hidden />
+      {kavachOn ? (
+        <span
+          data-testid="kavach-on"
+          data-corridor={kavachOn.id}
+          role="img"
+          aria-label={ds(lang, 'kavachOn', { name: kavachOn.name })}
+          title={ds(lang, 'kavachOn', { name: kavachOn.name })}
+          className="inline-flex shrink-0"
+        >
+          <ShieldCheck className="size-4 text-d-safe" aria-hidden />
+        </span>
+      ) : (
+        <MapPin className="size-4 shrink-0 text-d-accent" aria-hidden />
+      )}
       <span className="min-w-0 truncate">
         {pos && cw
           ? `${cw.towards} · km ${formatKm(pos.chainageM)}${pos.manual ? ' (manual)' : ''}`
@@ -37,14 +61,6 @@ export function LiveStrip({ lang }: { lang: Lang }) {
               ? t(lang, 'drive.searchingRoad')
               : t(lang, 'drive.offRoad', { road: corridor.name })}
       </span>
-      {nearby > 0 && (
-        <span
-          className="shrink-0 font-medium text-d-muted"
-          aria-label={ds(lang, 'nearbyLong', { n: nearby })}
-        >
-          · {ds(lang, 'nearby', { n: nearby })}
-        </span>
-      )}
     </div>
   );
 }

@@ -49,7 +49,14 @@ function Director({ clock, frame }: { clock: FilmClock; frame: Frame }) {
 
   useFrame((_, delta) => {
     if (clock.playing) {
-      clock.t = Math.min(FILM_END_S, clock.t + Math.min(delta, 0.1));
+      let t = clock.t + Math.min(delta, 0.1);
+      // With sound on, the track is the master clock: follow it gently, jump only when far off.
+      const heard = clock.audioTime?.() ?? null;
+      if (heard !== null) {
+        const err = heard - t;
+        t = Math.abs(err) > 0.25 ? heard : t + err * 0.15;
+      }
+      clock.t = Math.min(FILM_END_S, Math.max(0, t));
       if (clock.t >= FILM_END_S) {
         clock.playing = false;
         clock.onEnd?.();

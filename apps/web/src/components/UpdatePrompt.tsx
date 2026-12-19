@@ -1,13 +1,15 @@
 import { useState } from 'react';
-import { useUpdateStore } from '../lib/pwaUpdate';
+import { showUpdatePrompt, useUpdateStore } from '../lib/pwaUpdate';
 import { Button } from './Button';
 
 /** Bottom toast shown when a newer build has been downloaded: one tap activates it and reloads. */
 export function UpdatePrompt() {
   const needRefresh = useUpdateStore((s) => s.needRefresh);
   const apply = useUpdateStore((s) => s.apply);
+  const hold = useUpdateStore((s) => s.hold);
   const [busy, setBusy] = useState(false);
-  if (!needRefresh) return null;
+  // Never during a journey: the toast would cover the Drive controls and a tap would reload.
+  if (!showUpdatePrompt(needRefresh, hold)) return null;
   return (
     <div
       role="status"

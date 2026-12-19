@@ -3,16 +3,15 @@
  * alert banner (top), the speed / safe speed / status strip and one big Start or Stop (bottom).
  * Drive is always live (sensors, detection, AWS IoT); the scripted demo has no entry here.
  */
+import { alertParams } from '@kk/core/alert';
 import {
   Clapperboard,
   FlaskConical,
   HardDrive,
+  ListChecks,
   Loader2,
   Moon,
   Play,
-  ShieldOff,
-  ShieldCheck,
-  Square,
   Sun,
   SunMoon,
   X,
@@ -33,6 +32,7 @@ import { useRoadOptions } from './roadOptions';
 import { useConfigStore } from '../../lib/config';
 import { useDocumentTitle, useOnline, useRuntimeConfig, useWakeLock } from '../../lib/hooks';
 import { t, useLangStore, type MsgId } from '../../lib/i18n';
+import { useUpdateStore } from '../../lib/pwaUpdate';
 import { useRealtimeStore } from '../../lib/realtime';
 import { useRecorderStore } from '../../lib/recorder';
 import { FOLLOW_PARAMS, evaluateFollowing } from '../../live/following';
@@ -48,12 +48,16 @@ import { sensorHub, useSensorStore } from '../../live/sensorHub';
 import { useLiveSettings } from '../../live/settings';
 import { useTrafficStore } from '../../live/traffic';
 import { RecordingsPanel } from '../live/RecordingsPanel';
+import { beaconState, displaySafeSpeedKmh, roadLimitMps } from './beaconState';
+import { beaconText } from './Beacon';
+import { DriveCheckSheet } from './DriveCheckSheet';
+import { DrivePanel, type StatusDot } from './DrivePanel';
 import { DriveStrip } from './DriveStrip';
 import { HazardCard } from './HazardCard';
+import { gpsHealth, hiddenNoticeS, roadHealth } from './health';
 import { LiveDiagnostics, LiveStrip } from './LiveStrip';
 import { LiveSheet } from './LiveSheet';
 import { LocationHelp } from './LocationHelp';
-import { SafetyChip, safetyLevel } from './SafetyChip';
 import { Sheet } from './Sheet';
 import { WhySheet } from './WhySheet';
 import {
@@ -65,12 +69,13 @@ import {
 } from './driveStore';
 import { useDrivePalette } from './useDrivePalette';
 import { ds } from './strings';
-import { useVoice } from './useVoice';
+import { alarmBeep, useVoice } from './useVoice';
+import { VoicePlanner } from './voicePlan';
 import './drive.css';
 
 const PALETTE_ICON = { auto: SunMoon, day: Sun, night: Moon } as const;
 const DriveMap = lazy(() => import('./DriveMap'));
-type Obstruction = { top: number; bottom: number; left: number };
+type Obstruction = { top: number; bottom: number; left: number; right?: number };
 const TOAST_MS = 4500;
 /** One-tap start waits this long for the first GPS fix (to pick the road) before starting anyway. */
 const FIX_WAIT_MS = 20_000;
@@ -81,6 +86,9 @@ const OFF_ROAD_AFTER_MS = 5_000;
  * says so). Short enough to matter, long enough that a normal ~1 s reconnect does not flicker.
  */
 export const LINK_DOWN_AFTER_MS = 2_000;
+/** While CRITICAL and still moving, an alarm beep repeats this often (the voice says "Brake" once). */
+const CRITICAL_BEEP_MS = 2_800;
+const FALLBACK_LIMIT_MPS = alertParams().fallbackSpeedLimitMps;
 
 function useMediaQuery(query: string): boolean {
   const [match, setMatch] = useState(
@@ -114,10 +122,10 @@ export function DrivePage() {
   const running = status === 'running';
   const config = useRuntimeConfig();
   const cfg = config.status === 'ready' ? config.config : null;
-  const [sheet, setSheet] = useState<null | 'live' | 'recordings'>(null);
+  const [sheet, setSheet] = useState<null | 'live' | 'recordings' | 'check'>(null);
   const [flash, setFlash] = useState(false);
   const wake = useWakeLock(running || sheet === 'live');
-  const voice = useVoice(running);
+  const voice = useVoice();
   const gps = useSensorStore((s) => s.gps);
   const rtStatus = useRealtimeStore((s) => s.status);
   const transport = useLiveStore((s) => s.transport);
@@ -178,22 +186,6 @@ export function DrivePage() {
   const fogKnown = Number.isFinite(visibilityM);
   const level = running && frame ? frame.alert.level : 'NONE';
 
-  // Spoken-style announcement (and caption) whenever the level changes.
-  useEffect(() => {
-    if (!frame || !running) {
-      setAnnounce('');
-      return;
-    }
-    const a = frame.alert;
-    const d =
-      a.gapM !== null && a.gapM > 0
-        ? `${a.gapM >= 995 ? `${(a.gapM / 1000).toFixed(1)} ${t(lang, 'drive.km')}` : `${Math.round(a.gapM / 10) * 10} ${t(lang, 'drive.m')}`}`
-        : '';
-    setAnnounce(t(lang, `announce.${a.level}` as MsgId, { d }));
-    // Announce on level changes only (distance changes continuously), so `frame` is not a dependency.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [level, lang, running]);
-
   useEffect(() => {
     if (!running) setWhyOpen(false);
   }, [running]);
@@ -201,6 +193,8 @@ export function DrivePage() {
   // Overlay footprint: the map keeps my arrow and the queue in the clear area, and the map
   // attribution above the bottom strip.
   const [obstruct, setObstruct] = useState<Obstruction>({ top: 0, bottom: 0, left: 0 });
+  const runningRef = useRef(running);
+  runningRef.current = running;
   const topRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const root = rootRef.current;
@@ -217,11 +211,26 @@ export function DrivePage() {
         const side = r.width > r.height * 1.15;
         const bottomH = Math.round(r.bottom - br.top);
         root.style.setProperty('--kk-bottom-h', `${bottomH + 8}px`);
-        const next: Obstruction = side
-          ? { top: 76, bottom: bottomH, left: Math.round(tr.right - r.left) }
-          : { top: Math.round(tr.bottom - r.top), bottom: bottomH, left: 0 };
+        // Landscape journey: short controls column top-left, beacon panel bottom-right; my arrow
+        // and the road ahead go to the clear left part below the controls.
+        const journey = side && runningRef.current;
+        const next: Obstruction = journey
+          ? {
+              top: Math.round(tr.bottom - r.top),
+              bottom: 0,
+              left: 0,
+              right: Math.round(r.right - br.left),
+            }
+          : side
+            ? { top: 76, bottom: bottomH, left: Math.round(tr.right - r.left) }
+            : { top: Math.round(tr.bottom - r.top), bottom: bottomH, left: 0 };
         setObstruct((o) =>
-          o.top === next.top && o.bottom === next.bottom && o.left === next.left ? o : next,
+          o.top === next.top &&
+          o.bottom === next.bottom &&
+          o.left === next.left &&
+          o.right === next.right
+            ? o
+            : next,
         );
       });
     };
@@ -318,6 +327,12 @@ export function DrivePage() {
     return onLocationGranted(() => onStartRef.current());
   }, [locProblem]);
 
+  /** "Check before you drive": the plain-language self-test (sensors start inside this tap). */
+  const onOpenCheck = useCallback(() => {
+    startSensorsFromTap();
+    setSheet('check');
+  }, [startSensorsFromTap]);
+
   /** Admin Test mode: the full sheet (road, thresholds, pre-flight list); records and uploads. */
   const onTestMode = useCallback(() => {
     setSheet('live');
@@ -408,8 +423,6 @@ export function DrivePage() {
       }),
     [running, livePos, frame, vehicles, gps.accuracyM, liveMode],
   );
-  const safety = safetyLevel(follow, level);
-
   // Off the mapped roads (GPS works, no match): alerts pause, navigation continues.
   const hasFix = gps.last !== null;
   const matchedNow = livePos !== null;
@@ -435,29 +448,151 @@ export function DrivePage() {
     const id = window.setTimeout(() => setLinkDown(true), LINK_DOWN_AFTER_MS);
     return () => window.clearTimeout(id);
   }, [running, linkUp]);
-  const announcedDown = useRef(false);
+
+  // ---- The beacon: one status circle for every signal (beacon.ts), with the visible causes of
+  // "no alarm possible" (health.ts). Recomputed on every frame (4 Hz).
+  const health = useMemo(
+    () => ({
+      linkDown: running && linkDown,
+      gps: gpsHealth(running, gps.last?.tMs ?? null, Date.now()),
+      road: roadHealth(running, matchedNow, offKavach),
+    }),
+    // `frame` ticks the GPS-age check four times a second.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [running, linkDown, gps.last, matchedNow, offKavach, frame],
+  );
+  const beacon = useMemo(
+    () => beaconState({ alert: running ? (frame?.alert ?? null) : null, follow, health }),
+    [running, frame, follow, health],
+  );
+
+  // Voice: every beacon change speaks once (voicePlan.ts).
+  const plannerRef = useRef<VoicePlanner | null>(null);
   const playVoice = voice.play;
   useEffect(() => {
+    plannerRef.current ??= new VoicePlanner();
+    const planner = plannerRef.current;
     if (!running) {
-      announcedDown.current = false;
+      planner.reset();
       return;
     }
-    if (linkDown && !announcedDown.current) playVoice([VOICE_CLIP.networkLost], 1);
-    else if (!linkDown && announcedDown.current) playVoice([VOICE_CLIP.networkRestored], 1);
-    announcedDown.current = linkDown;
-  }, [linkDown, running, playVoice]);
+    const cue = planner.next(beacon, Date.now(), frame?.alert.params.countdownMarksM);
+    if (cue) playVoice(cue.ids, cue.priority);
+    // Driven by the beacon only (a new object every frame).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [beacon, running, playVoice]);
 
-  const alarm = running && safety === 'TOO_CLOSE';
+  // Screen-reader announcement when the colour or the message changes (not every distance step).
+  const announceKey = running ? `${beacon.tone}|${beacon.line.id}` : '';
+  useEffect(() => {
+    setAnnounce(running ? beaconText(lang, beacon.line, navRoute !== null) : '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [announceKey, lang]);
+
+  // Alarm beeps while the driver must act now: following gap under 1 s (every 5 s), or CRITICAL
+  // while still moving (every 2.8 s; the voice says "Brake" once). The first beep waits one
+  // interval so it never talks over the spoken cue.
+  const alarmKind =
+    running && beacon.pulse === 'fast'
+      ? beacon.cause === 'FOLLOW'
+        ? 'follow'
+        : speedMps >= 1
+          ? 'brake'
+          : null
+      : null;
   const lastBeep = useRef(0);
   useEffect(() => {
-    if (!alarm) return;
+    if (!alarmKind) {
+      lastBeep.current = 0;
+      return;
+    }
     const now = Date.now();
-    if (now - lastBeep.current < FOLLOW_PARAMS.beepEveryMs) return;
+    if (lastBeep.current === 0) {
+      lastBeep.current = now;
+      navigator.vibrate?.([200, 100, 200]);
+      return;
+    }
+    const every = alarmKind === 'follow' ? FOLLOW_PARAMS.beepEveryMs : CRITICAL_BEEP_MS;
+    if (now - lastBeep.current < every) return;
     lastBeep.current = now;
-    beep(160, 1400);
-    window.setTimeout(() => beep(160, 1400), 260);
+    alarmBeep();
     navigator.vibrate?.([200, 100, 200]);
-  }, [alarm, frame]);
+  }, [alarmKind, frame]);
+
+  // Fog safe speed only when visibility limits the driver (below the road's limit): never "426".
+  const limitMps = roadLimitMps(corridor?.speedLimits, FALLBACK_LIMIT_MPS);
+  const safeKmh = running ? displaySafeSpeedKmh(safeSpeedMps, limitMps) : null;
+  const coLocatedN = vehicles.reduce((n, v) => n + (v.coLocated ? 1 : 0), 0);
+  const dots: StatusDot[] = [];
+  if (running) {
+    if (recActive) dots.push({ id: 'rec', text: t(lang, 'chip.rec'), state: 'bad' });
+    const lb = transport === 'loopback';
+    dots.push({
+      id: 'network',
+      text: lb
+        ? ds(lang, 'netTest')
+        : rtStatus === 'connected'
+          ? ds(lang, 'netOnline')
+          : linkDown || !online
+            ? ds(lang, 'netOffline')
+            : ds(lang, 'netConnecting'),
+      state: linkUp ? 'ok' : linkDown || !online ? 'bad' : 'warn',
+    });
+    dots.push({
+      id: 'gps',
+      text:
+        health.gps === 'ok' && gps.accuracyM !== null
+          ? `GPS ±${Math.round(gps.accuracyM)} ${t(lang, 'drive.m')}`
+          : 'GPS –',
+      state:
+        health.gps !== 'ok' ? 'bad' : gps.accuracyM !== null && gps.accuracyM <= 15 ? 'ok' : 'warn',
+    });
+    dots.push({
+      id: 'fog',
+      text: !fogKnown
+        ? `${t(lang, 'chip.fog')} –`
+        : fogCategory === 'CLEAR'
+          ? `${t(lang, 'chip.fog')}: ${ds(lang, 'fogClear')}`
+          : `${t(lang, `fog.${fogCategory}` as MsgId)} ${Math.round(visibilityM)} ${t(lang, 'drive.m')}`,
+      state: !fogKnown ? 'idle' : fogCategory === 'CLEAR' ? 'ok' : 'warn',
+    });
+    if (coLocatedN > 0)
+      dots.push({
+        id: 'with-you',
+        text: ds(lang, 'withYou', { n: coLocatedN }),
+        state: 'idle',
+        label: ds(lang, 'withYouLong', { n: coLocatedN }),
+      });
+    if (wake === 'error' || wake === 'unsupported')
+      dots.push({ id: 'screen', text: ds(lang, 'screenOff'), state: 'warn' });
+    if (voice.status === 'unavailable')
+      dots.push({ id: 'voice', text: ds(lang, 'voiceOff'), state: 'warn' });
+  }
+
+  // Never reload or show the update toast during a journey (a reload would end it silently).
+  useEffect(() => {
+    useUpdateStore.getState().setHold(running);
+    return () => useUpdateStore.getState().setHold(false);
+  }, [running]);
+
+  // Background / screen off during a journey: the browser throttles GPS and timers, so warnings
+  // are paused. Say it when it happens (if audio still plays) and show it when the driver is back.
+  useEffect(() => {
+    if (!running) return;
+    let hiddenAt: number | null = document.visibilityState === 'hidden' ? Date.now() : null;
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
+        playVoice([VOICE_CLIP.kavachPaused], 1);
+        return;
+      }
+      const s = hiddenNoticeS(hiddenAt, Date.now());
+      hiddenAt = null;
+      if (s !== null) setToast(ds(lang, 'pausedWhileHidden', { s }));
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [running, lang, playVoice]);
 
   const PaletteIcon = PALETTE_ICON[mode];
   const modeLabel = t(lang, `palette.${mode}` as MsgId);
@@ -697,70 +832,69 @@ export function DrivePage() {
         <section aria-label={t(lang, 'drive.title')} className="flex min-h-0 flex-col gap-2">
           {!running && <WhereTo lang={lang} api={navApi} onActivate={onSearchActivate} />}
           {running && <NextTurn lang={lang} />}
-          {running && offKavach && (
-            <p
-              role="status"
-              data-testid="off-kavach"
-              className="kk-glass kk-off-kavach flex items-center gap-2 rounded-[14px] px-3 py-2 text-[15px] font-semibold"
-            >
-              <ShieldOff className="size-5 shrink-0 text-d-warning" aria-hidden />
-              {ds(lang, navRoute ? 'offKavachNav' : 'offKavach')}
-            </p>
-          )}
-          {running && !offKavach && autoRoad && corridor && livePos && (
-            <p
-              data-testid="kavach-on"
-              data-corridor={corridor.id}
-              className="kk-glass inline-flex items-center gap-2 self-start rounded-full px-3 py-1 text-[13px] font-semibold"
-            >
-              <ShieldCheck className="size-4 shrink-0 text-d-safe" aria-hidden />
-              {ds(lang, 'kavachOn', { name: roads.roadName(corridor) })}
-            </p>
-          )}
-          <HazardCard
-            status={status}
-            alert={running ? (frame?.alert ?? null) : null}
-            lang={lang}
-            onWhy={() => setWhyOpen(true)}
-            spoken={level !== 'NONE' ? announce : ''}
-            compact={!running && (navRoute !== null || navDest !== null)}
-            offline={running && linkDown}
-            idleExtra={
-              running ? null : (
-                <div className="mt-2 flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <RoadChip lang={lang} disabled={busy !== null} />
-                    {dev && (
+          {!running && (
+            <HazardCard
+              status={status}
+              alert={null}
+              lang={lang}
+              onWhy={() => setWhyOpen(true)}
+              spoken=""
+              compact={navRoute !== null || navDest !== null}
+              idleExtra={
+                running ? null : (
+                  <div className="mt-2 flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <RoadChip lang={lang} disabled={busy !== null} />
                       <button
                         type="button"
-                        onClick={onTestMode}
-                        data-testid="drive-test-mode"
-                        className="inline-flex min-h-11 items-center gap-2 rounded-full border-2 border-d-warning bg-d-surface px-3 text-[15px] font-bold"
+                        onClick={onOpenCheck}
+                        data-testid="drive-check-open"
+                        className="inline-flex min-h-11 items-center gap-2 rounded-full border-2 border-d-safe bg-d-surface px-3 text-[15px] font-bold"
                       >
-                        <FlaskConical className="size-4" aria-hidden />
-                        {ds(lang, 'testMode')}
+                        <ListChecks className="size-4" aria-hidden />
+                        {ds(lang, 'checkOpen')}
                       </button>
-                    )}
+                      {dev && (
+                        <button
+                          type="button"
+                          onClick={onTestMode}
+                          data-testid="drive-test-mode"
+                          className="inline-flex min-h-11 items-center gap-2 rounded-full border-2 border-d-warning bg-d-surface px-3 text-[15px] font-bold"
+                        >
+                          <FlaskConical className="size-4" aria-hidden />
+                          {ds(lang, 'testMode')}
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[13px] leading-snug text-d-muted" data-testid="privacy-note">
+                      {ds(lang, 'privacy')}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (devTap()) setToast(ds(lang, 'testUnlocked'));
+                      }}
+                      data-testid="version-label"
+                      className="self-start text-[11px] text-d-muted"
+                    >
+                      {ds(lang, 'version', { v: (cfg?.buildId ?? 'dev').slice(0, 16) })}
+                    </button>
                   </div>
-                  <p className="text-[13px] leading-snug text-d-muted" data-testid="privacy-note">
-                    {ds(lang, 'privacy')}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (devTap()) setToast(ds(lang, 'testUnlocked'));
-                    }}
-                    data-testid="version-label"
-                    className="self-start text-[11px] text-d-muted"
-                  >
-                    {ds(lang, 'version', { v: (cfg?.buildId ?? 'dev').slice(0, 16) })}
-                  </button>
-                </div>
-              )
-            }
-          />
-          {running && <LiveStrip lang={lang} />}
-          {chipsLeft && (
+                )
+              }
+            />
+          )}
+          {running && (
+            <LiveStrip
+              lang={lang}
+              kavachOn={
+                autoRoad && corridor && livePos
+                  ? { id: corridor.id, name: roads.roadName(corridor) }
+                  : null
+              }
+            />
+          )}
+          {chipsLeft && !running && (
             <div
               className="flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none]"
               role="list"
@@ -783,38 +917,26 @@ export function DrivePage() {
             {toast}
           </p>
         )}
-        <DriveStrip
-          lang={lang}
-          speedMps={speedMps}
-          safeSpeedMps={safeSpeedMps}
-          chips={chipsLeft ? null : chips}
-          safety={
-            running ? (
-              <SafetyChip
-                lang={lang}
-                follow={follow}
-                alert={level}
-                monitored={hasFix && matchedNow}
-                offline={linkDown}
-              />
-            ) : null
-          }
-          alarm={alarm}
-          action={
-            running ? (
-              <button
-                type="button"
-                onClick={onStop}
-                data-testid="drive-stop"
-                data-variant="stop"
-                className="kk-go inline-flex min-h-[72px] min-w-0 flex-1 items-center justify-center gap-3 rounded-[18px] px-4 text-[24px] font-bold"
-              >
-                <Square className="size-6 shrink-0 fill-current" aria-hidden />
-                {t(lang, 'drive.stop')}
-              </button>
-            ) : null
-          }
-        />
+        {running ? (
+          <DrivePanel
+            lang={lang}
+            beacon={beacon}
+            speedMps={speedMps}
+            safeKmh={safeKmh}
+            dots={dots}
+            onWhy={() => setWhyOpen(true)}
+            onStop={onStop}
+            navigating={navRoute !== null}
+          />
+        ) : (
+          <DriveStrip
+            lang={lang}
+            speedMps={speedMps}
+            safeSpeedMps={safeSpeedMps}
+            chips={chipsLeft ? null : chips}
+            action={null}
+          />
+        )}
         {!running && (
           <button
             type="button"
@@ -840,8 +962,37 @@ export function DrivePage() {
         )}
       </div>
 
-      {whyOpen && frame && (
-        <WhySheet alert={frame.alert} lang={lang} onClose={() => setWhyOpen(false)} />
+      {whyOpen && running && (
+        <WhySheet
+          alert={frame?.alert ?? null}
+          beacon={beacon}
+          follow={follow}
+          limitMps={limitMps}
+          safeKmh={safeKmh}
+          lang={lang}
+          onClose={() => setWhyOpen(false)}
+        />
+      )}
+      {sheet === 'check' && (
+        <DriveCheckSheet
+          lang={lang}
+          config={cfg}
+          voice={voice}
+          wake={wake}
+          onClose={() => {
+            closeSheet();
+            // Checked but not driving: GPS and motion off again (battery), unless a route needs them.
+            if (
+              useDriveStore.getState().status !== 'running' &&
+              !useNavStore.getState().destination
+            )
+              sensorHub.stop();
+          }}
+          onStart={() => {
+            closeSheet();
+            onStart();
+          }}
+        />
       )}
       {sheet === 'live' && (
         <LiveSheet

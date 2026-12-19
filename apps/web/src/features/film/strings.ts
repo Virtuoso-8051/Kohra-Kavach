@@ -48,11 +48,11 @@ type Pair = Readonly<Record<Lang, string>>;
 export const CAPTIONS: Readonly<Record<CaptionId, Pair>> = {
   fog: {
     en: 'Dense fog. You can see 30 metres. Stopping needs more.',
-    hi: 'घना कोहरा। सिर्फ़ 30 मीटर दिखता है। रुकने के लिए इससे ज़्यादा चाहिए।',
+    hi: 'घना कोहरा। बस 30 मीटर दिखता है, रुकने को ज़्यादा चाहिए।',
   },
   tooLate: {
-    en: 'Without Kohra Kavach: a truck stops. Drivers behind see it too late.',
-    hi: 'कोहरा कवच के बिना: एक ट्रक रुकता है। पीछे वालों को वह बहुत देर से दिखता है।',
+    en: 'Without Kohra Kavach, drivers see a stopped truck too late.',
+    hi: 'कोहरा कवच के बिना, रुका हुआ ट्रक बहुत देर से दिखता है।',
   },
   pileups: {
     en: "Every winter, fog pile-ups kill on India's highways.",
@@ -63,29 +63,60 @@ export const CAPTIONS: Readonly<Record<CaptionId, Pair>> = {
     hi: 'वही कोहरा। वही सड़क। कोहरा कवच के साथ।',
   },
   detect: {
-    en: 'The phone in the stopped vehicle notices the stop.',
+    en: "The stopped vehicle's phone notices the stop.",
     hi: 'रुके हुए वाहन का फ़ोन रुकना पहचान लेता है।',
   },
   publish: {
-    en: 'It tells AWS IoT Core over MQTT, signed in as an anonymous guest (Amazon Cognito).',
-    hi: 'वह MQTT से AWS IoT Core को बताता है, गुमनाम मेहमान के रूप में (Amazon Cognito)।',
+    en: 'It tells AWS IoT Core over MQTT, as an anonymous Cognito guest.',
+    hi: 'वह MQTT से AWS IoT Core को बताता है, गुमनाम Cognito मेहमान बनकर।',
   },
   fanout: {
-    en: 'IoT Core warns only the phones coming up behind, on the same carriageway.',
-    hi: 'IoT Core सिर्फ़ उसी सड़क पर पीछे से आ रहे फ़ोनों को चेतावनी देता है।',
+    en: 'IoT Core warns only the phones behind, on the same carriageway.',
+    hi: 'IoT Core सिर्फ़ उसी सड़क पर पीछे के फ़ोनों को चेतावनी देता है।',
   },
+  // What the phone says: the app's own voice clips ("stopped_ahead" and "dist_300").
   spoken: {
-    en: 'आगे गाड़ी रुकी है · Vehicle stopped ahead, {d} m',
-    hi: 'आगे गाड़ी रुकी है, {d} मीटर',
+    en: 'आगे गाड़ियाँ रुकी हैं · Stopped vehicles ahead. {d} metres.',
+    hi: 'आगे गाड़ियाँ रुकी हैं। {d} मीटर।',
   },
   operator: {
-    en: 'The highway operator gets the incident by email, and acknowledges it.',
-    hi: 'हाईवे ऑपरेटर को घटना की ईमेल मिलती है, और वह उसे स्वीकार करता है।',
+    en: 'The highway operator gets an email, and acknowledges it.',
+    hi: 'हाईवे ऑपरेटर को ईमेल मिलती है, और वह उसे स्वीकार करता है।',
   },
   result: {
-    en: 'Simulated on AWS, with open parameters: the same fog, with and without Kohra Kavach.',
-    hi: 'AWS पर सिम्युलेशन, खुले मानों के साथ: वही कोहरा, कोहरा कवच के साथ और बिना।',
+    en: '{runs} simulated fog pile-ups on AWS: {pct}% fewer collisions.',
+    hi: 'AWS पर {runs} सिम्युलेटेड कोहरा टक्करें: {pct}% कम टक्करें।',
   },
+};
+
+/** Narrator cues: every subtitle except the phone's own voice, plus the wordmark at the end. */
+export type NarrationId = Exclude<CaptionId, 'spoken'> | 'outro';
+
+/**
+ * What the narrator says (Amazon Polly, voice Kajal). The same sentences as the subtitles, with
+ * numbers written out so they are spoken the way they read. Built into the sound track by
+ * scripts/build-film-audio.ts; the result line is checked against the Monte Carlo data in the tests.
+ */
+export const NARRATION: Readonly<Record<NarrationId, Pair>> = {
+  fog: {
+    en: 'Dense fog. You can see thirty metres. Stopping needs more.',
+    hi: 'घना कोहरा। बस तीस मीटर दिखता है, रुकने को ज़्यादा चाहिए।',
+  },
+  tooLate: CAPTIONS.tooLate,
+  pileups: CAPTIONS.pileups,
+  reset: {
+    en: 'Same fog, same road. With Kohra Kavach.',
+    hi: 'वही कोहरा, वही सड़क। कोहरा कवच के साथ।',
+  },
+  detect: CAPTIONS.detect,
+  publish: CAPTIONS.publish,
+  fanout: CAPTIONS.fanout,
+  operator: CAPTIONS.operator,
+  result: {
+    en: 'Sixteen thousand eight hundred simulated fog pile-ups on AWS: ninety-two percent fewer collisions.',
+    hi: 'AWS पर सोलह हज़ार आठ सौ सिम्युलेटेड कोहरा टक्करें: बानवे प्रतिशत कम टक्करें।',
+  },
+  outro: { en: 'Kohra Kavach.', hi: 'कोहरा कवच।' },
 };
 
 export const LABELS = {
@@ -138,6 +169,9 @@ export const LABELS = {
   pause: { en: 'Pause', hi: 'रोकें' },
   resume: { en: 'Play', hi: 'चलाएँ' },
   replay: { en: 'Replay', hi: 'फिर से चलाएँ' },
+  soundOn: { en: 'Sound on', hi: 'आवाज़ चालू' },
+  soundOff: { en: 'Sound off', hi: 'आवाज़ बंद' },
+  tapSound: { en: 'Tap for sound', hi: 'आवाज़ के लिए टैप करें' },
   cinema: { en: 'Cinema mode', hi: 'सिनेमा मोड' },
   exitCinema: { en: 'Exit cinema mode', hi: 'सिनेमा मोड बंद करें' },
   seek: { en: 'Film position', hi: 'फ़िल्म की स्थिति' },

@@ -4,17 +4,22 @@
  * on every frame. Chainage grows in the direction of travel on each carriageway, so "ahead" means a
  * larger chainage on the same carriageway. Other vehicles are dead-reckoned from their last report.
  *
- * ENGINEERING note: the 2 s threshold is the common "2-second rule" for dry roads; it is a UI
- * advisory only and does not change hazard detection or the alert levels.
+ * The 2 s and 1 s thresholds come from the core parameter registry (alert.followSafeGapS,
+ * alert.followCriticalGapS, with provenance); they drive the amber / red beacon only and do not
+ * change hazard detection or the alert levels. Vehicles marked co-located (another phone in my own
+ * vehicle, see coLocation.ts) are never "the vehicle in front".
  */
+import { alertParams } from '@kk/core/alert';
 import type { LiveMode } from './pipeline';
 import type { OtherVehicle } from './traffic';
 
+const REG = alertParams();
+
 export const FOLLOW_PARAMS = {
-  /** Time gap below which the distance is too short (amber). */
-  safeGapS: 2,
-  /** Time gap below which the distance is dangerous (red, blink, beep). */
-  criticalGapS: 1,
+  /** Time gap below which the distance is too short (amber). Registry: alert.followSafeGapS. */
+  safeGapS: REG.followSafeGapS,
+  /** Time gap below which the distance is dangerous (red, beep). Registry: alert.followCriticalGapS. */
+  criticalGapS: REG.followCriticalGapS,
   /** Below this speed the time gap is meaningless (crawling or parked). */
   minSpeedMps: 3,
   /** Walking test: a person walks at about 1.4 m/s. */
@@ -73,7 +78,7 @@ export function evaluateFollowing(i: FollowInput): FollowState {
 
   let best: { gap: number; sid: string } | null = null;
   for (const v of i.vehicles) {
-    if (v.cw !== me.cw) continue;
+    if (v.cw !== me.cw || v.coLocated) continue;
     const dt = Math.min(P.maxExtrapolateMs, Math.max(0, i.nowMs - v.receivedMs)) / 1000;
     const gap = v.chainageM + Math.max(0, v.speedMps) * dt - me.chainageM;
     if (gap <= selfR || gap > P.maxRangeM) continue;

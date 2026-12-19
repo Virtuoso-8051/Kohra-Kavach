@@ -186,6 +186,8 @@ interface BookHazard {
   vehicles: number;
   firstSeenMs: number;
   path: 'FAST' | 'CONFIRM';
+  /** Phones behind this hazard: the reporter (FAST) or the fused reporters (CONFIRM; may be empty). */
+  sids: readonly string[];
 }
 
 /** Hazards known to this phone: raw reports (FAST) and fused band snapshots (CONFIRM). */
@@ -235,6 +237,7 @@ export class HazardBook {
         vehicles: h.vehicles,
         firstSeenMs: this.firstSeen.get(h.hazardId) ?? nowMs,
         path: 'CONFIRM',
+        sids: h.reporterSids ?? [],
       });
     }
     for (const [id, { report: r, receivedMs }] of this.reps) {
@@ -259,6 +262,7 @@ export class HazardBook {
         vehicles: 1,
         firstSeenMs: receivedMs,
         path: 'FAST',
+        sids: [r.sid],
       });
     }
     return out;
@@ -302,6 +306,8 @@ export class LivePipeline {
   private lastTelMs = 0;
   private lastLevel: AlertLevel = 'NONE';
   private lastAtShownMs = 0;
+  /** Other phones in my own vehicle right now (set by the session from telemetry, see coLocation.ts). */
+  private coLocated: ReadonlySet<string> = new Set();
   private readonly startedMs: number;
   private disposed = false;
   private readonly s: LiveStats = {
@@ -347,6 +353,15 @@ export class LivePipeline {
 
   get demo(): boolean {
     return this.o.mode !== 'NORMAL';
+  }
+
+  /**
+   * Phones that are in my own vehicle (or alongside, moving like me) right now: their stop and
+   * hard-brake reports are about my own vehicle, so they never alert me (owner's two-phone car,
+   * 19 Dec). Called by the session before every tick; an empty set changes nothing.
+   */
+  setCoLocated(sids: ReadonlySet<string>): void {
+    this.coLocated = sids;
   }
 
   stats(): LiveStats {
@@ -423,8 +438,14 @@ export class LivePipeline {
       LIVE_TUNING.selfRadiusMinM,
       LIVE_TUNING.selfRadiusMaxM,
     );
+    const co = this.coLocated;
     const hazards = this.book
       .list(serverMs, isOwn, this.demo ? LIVE_TUNING.testHazardMaxAgeMs : null)
+      .filter(
+        (h) =>
+          // Reported only by phones in my own vehicle: not a vehicle ahead of me.
+          !(h.sids.length > 0 && h.sids.every((sid) => sid === this.o.sid || co.has(sid))),
+      )
       .filter(
         (h) =>
           !pos ||

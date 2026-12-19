@@ -16,6 +16,11 @@ export const TRAFFIC_TUNING = {
   bandsAhead: 2,
   /** A vehicle not heard from for this long is dropped from the map. */
   staleMs: 6_000,
+  /**
+   * A telemetry message stamped (server time) longer ago than this is not shown at all: a message
+   * delivered late after a link stall must not draw a vehicle where it was half a minute ago.
+   */
+  maxMessageAgeMs: 20_000,
   /** Most vehicles kept (nearest first). */
   max: 60,
 } as const;
@@ -32,6 +37,11 @@ export interface OtherVehicle {
   /** Device time (ms) the report arrived: drives the map's dead reckoning. */
   receivedMs: number;
   demo: boolean;
+  /**
+   * Another phone in my own vehicle (or right next to me, moving like me): shown as a "nearby"
+   * count, never as the vehicle ahead and never an alarm source (see coLocation.ts).
+   */
+  coLocated?: boolean;
 }
 
 export const TelemetryMessage = z.discriminatedUnion('type', [Telemetry, TelemetryBatch]);
@@ -56,6 +66,8 @@ export class TrafficWatcher {
       sid: string;
       transport: LiveTransport;
       now?: () => number;
+      /** Server-time estimate (ms): messages older than maxMessageAgeMs are ignored. */
+      serverNow?: () => number;
     },
   ) {}
 
@@ -96,6 +108,8 @@ export class TrafficWatcher {
   onMessage(m: TelemetryMessage): void {
     if (this.disposed || m.corridor !== this.o.corridor.id) return;
     const receivedMs = this.now();
+    const server = this.o.serverNow?.();
+    if (server !== undefined && server - m.tMs > TRAFFIC_TUNING.maxMessageAgeMs) return;
     if (m.type === 'tel') {
       if (m.sid === this.o.sid) return;
       this.book.set(m.sid, {

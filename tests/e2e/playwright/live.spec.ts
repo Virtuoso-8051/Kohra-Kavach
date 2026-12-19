@@ -132,7 +132,8 @@ test('live mode on test-highway-b: pre-flight, telemetry, sync, recording export
   for (const t of ['gps', 'clock', 'sync', 'note']) expect(types.has(t)).toBe(true);
   expect(
     lines.some(
-      (l) => l.type === 'mqtt' && l.dir === 'OUT' && l.topic?.startsWith('kk/v1/tel/test-highway-b/'),
+      (l) =>
+        l.type === 'mqtt' && l.dir === 'OUT' && l.topic?.startsWith('kk/v1/tel/test-highway-b/'),
     ),
   ).toBe(true);
 });
@@ -285,7 +286,7 @@ test('live map: my vehicle, other Kohra Kavach vehicles from telemetry and the a
   const me0 = Number(await strip.getAttribute('data-chainage'));
   const lead = me0 + 330;
   await publishOthers(page, me0, lead, true);
-  const card = page.getByTestId('hazard-card');
+  const beacon = page.getByTestId('beacon');
   for (let i = 0; i < 10; i++) {
     const me = Number(await strip.getAttribute('data-chainage'));
     await publishOthers(page, me, lead, false);
@@ -296,7 +297,7 @@ test('live map: my vehicle, other Kohra Kavach vehicles from telemetry and the a
       accuracy: 5,
     });
     await page.waitForTimeout(1000);
-    if (i >= 2 && (await card.getAttribute('data-level')) === 'WARNING') break;
+    if (i >= 2 && (await beacon.getAttribute('data-level')) === 'WARNING') break;
   }
   await expect(map).toHaveAttribute('data-vehicles', '3');
   await expect(page.locator('[data-testid="map-vehicle"][data-kind="stopped"]')).toHaveCount(1);
@@ -304,15 +305,22 @@ test('live map: my vehicle, other Kohra Kavach vehicles from telemetry and the a
   await expect(page.locator('[data-testid="map-vehicle"][data-kind="behind"]')).toHaveCount(1);
   await expect(page.getByTestId('map-tail')).toBeVisible();
   await expect(page.getByTestId('map-tail')).toContainText('Stopped traffic');
-  await expect(card).toHaveAttribute('data-state', 'running');
-  await expect(card).not.toHaveAttribute('data-level', 'NONE');
-  await expect(page.getByTestId('hazard-distance')).toBeVisible();
-  await expect(page.getByTestId('spoken-alert')).toContainText('stopped traffic');
+  // One beacon: amber or red for the stopped lead, with the along-road distance inside.
+  await expect(beacon).toHaveAttribute('data-cause', 'HAZARD');
+  await expect(beacon).toHaveAttribute('data-tone', /AMBER|RED/);
+  await expect(beacon).not.toHaveAttribute('data-level', 'NONE');
+  await expect(page.getByTestId('beacon-distance')).toBeVisible();
+  await expect(page.getByTestId('beacon-line')).toContainText(/Stopped vehicle|Slow|Brake/);
   await expect(strip).toHaveAttribute('data-nearby', '3');
   await expect(page.getByTestId('chip-fog')).toContainText('120');
-  await expect(page.getByTestId('safe-speed-kmh')).not.toHaveText('–');
-  // Stopped traffic ahead, but the vehicle in front is more than 2 s away: the chip shows the hazard.
-  await expect(page.getByTestId('safety-chip')).toHaveAttribute('data-level', /HAZARD|DANGER/);
+  // Dense fog (120 m) limits the speed below the road limit: the safe speed is shown.
+  await expect(page.getByTestId('safe-speed-kmh')).toHaveText('90');
+  // "Why?" explains the colour rule and the safe speed with the numbers.
+  await page.getByTestId('why-button').click();
+  await expect(page.getByTestId('why-rules')).toContainText('RED (act now)');
+  await expect(page.getByTestId('why-safe')).toContainText('below the road limit');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('why-sheet')).toHaveCount(0);
   await shot(page, 'v3-drive-phone-warning');
 
   // Desktop layout of the same moment.
@@ -339,7 +347,7 @@ test('live map: my vehicle, other Kohra Kavach vehicles from telemetry and the a
   await expect(page.locator('[data-testid="map-vehicle"]')).toHaveCount(0);
 });
 
-test('one-tap Start journey: nearest road, Normal mode, SAFE chip and the 2-second rule', async ({
+test('one-tap Start journey: nearest road, Normal mode, green beacon and the 2-second rule', async ({
   page,
   context,
 }) => {
@@ -356,14 +364,17 @@ test('one-tap Start journey: nearest road, Normal mode, SAFE chip and the 2-seco
   const strip = page.getByTestId('live-strip');
   await expect(strip).toHaveAttribute('data-matched', 'yes');
   await expect(strip).toHaveAttribute('data-road-nearby', 'yes');
-  const chip = page.getByTestId('safety-chip');
-  await expect(chip).toHaveAttribute('data-level', 'SAFE');
-  await expect(chip).toContainText('SAFE');
+  const beacon = page.getByTestId('beacon');
+  await expect(beacon).toHaveAttribute('data-tone', 'GREEN');
+  await expect(beacon).toContainText('SAFE');
+  await expect(page.getByTestId('beacon-line')).toContainText('No stopped vehicles ahead');
+  // Clear air (no fog data on this road): no safe-speed number at all, never "426".
+  await expect(page.getByTestId('safe-speed-kmh')).toHaveCount(0);
 
-  // Another Kohra Kavach vehicle a few metres ahead at my speed: under 2 s, the chip turns amber/red.
-  let level = '';
-  let gapS = NaN;
-  for (let i = 0; i < 10 && level !== 'CLOSE' && level !== 'TOO_CLOSE'; i++) {
+  // Another Kohra Kavach vehicle about 2 s ahead and slower than me: under 2 s, the beacon turns amber/red.
+  let tone = '';
+  let cause = '';
+  for (let i = 0; i < 10 && cause !== 'FOLLOW'; i++) {
     const me = Number(await strip.getAttribute('data-chainage'));
     await page.evaluate((chainageM) => {
       const lb = (window as unknown as { __kkLoopback: Loopback }).__kkLoopback;
@@ -379,7 +390,7 @@ test('one-tap Start journey: nearest road, Normal mode, SAFE chip and the 2-seco
         chainageM,
         lat: 25.57,
         lon: 85.126,
-        speedMps: 10,
+        speedMps: 7,
         accelMps2: 0,
         headingDeg: 195,
         matchConf: 0.9,
@@ -387,7 +398,7 @@ test('one-tap Start journey: nearest road, Normal mode, SAFE chip and the 2-seco
         demo: false,
         tMs: Date.now(),
       });
-    }, me + 16);
+    }, me + 30);
     const f = Math.min(1, ((5 + i) * 10) / 1370);
     await context.setGeolocation({
       latitude: A.lat + (B.lat - A.lat) * f,
@@ -395,15 +406,15 @@ test('one-tap Start journey: nearest road, Normal mode, SAFE chip and the 2-seco
       accuracy: 5,
     });
     await page.waitForTimeout(1000);
-    // One snapshot: the chip updates four times a second.
-    [level, gapS] = await chip.evaluate((el) => [
-      el.getAttribute('data-level') ?? '',
-      Number(el.getAttribute('data-gap-s')),
+    // One snapshot: the beacon updates four times a second.
+    [tone, cause] = await beacon.evaluate((el) => [
+      el.getAttribute('data-tone') ?? '',
+      el.getAttribute('data-cause') ?? '',
     ]);
   }
-  expect(['CLOSE', 'TOO_CLOSE']).toContain(level);
-  expect(gapS).toBeLessThan(2);
-  expect(Number(await chip.getAttribute('data-keep-m'))).toBeGreaterThan(0);
+  expect(cause).toBe('FOLLOW');
+  expect(['AMBER', 'RED']).toContain(tone);
+  await expect(page.getByTestId('beacon-line')).toContainText(/Keep 2 s gap|Too close/);
   await shot(page, 'v3-drive-phone-following');
 
   // A normal journey records nothing (no recording, no upload).
@@ -415,7 +426,7 @@ test('one-tap Start journey: nearest road, Normal mode, SAFE chip and the 2-seco
   expect(seen.uploads).toBe(0);
 });
 
-test('a lost connection during a journey shows "No connection — warnings paused", never SAFE', async ({
+test('a lost connection during a journey shows "No connection — warnings paused", never green', async ({
   page,
   context,
 }) => {
@@ -426,24 +437,22 @@ test('a lost connection during a journey shows "No connection — warnings pause
   await page.getByTestId('drive-start').click();
   await expect(page.getByTestId('drive-stop')).toBeVisible({ timeout: 25_000 });
   await drive(context, page, 4, 10);
-  const chip = page.getByTestId('safety-chip');
-  const card = page.getByTestId('hazard-card');
-  await expect(chip).toHaveAttribute('data-level', 'SAFE');
-  await expect(card).toHaveAttribute('data-state', 'running');
+  const beacon = page.getByTestId('beacon');
+  await expect(beacon).toHaveAttribute('data-tone', 'GREEN');
 
   await page.evaluate(() =>
     (window as unknown as { __kkLoopback: Loopback }).__kkLoopback.setOnline(false),
   );
-  await expect(card).toHaveAttribute('data-state', 'offline', { timeout: 5_000 });
-  await expect(page.getByTestId('hazard-title')).toContainText('No connection');
-  await expect(chip).toHaveAttribute('data-level', 'OFFLINE');
-  await expect(chip).not.toContainText('SAFE');
+  await expect(beacon).toHaveAttribute('data-cause', 'NO_LINK', { timeout: 5_000 });
+  await expect(beacon).toHaveAttribute('data-tone', 'PAUSED');
+  await expect(page.getByTestId('beacon-line')).toContainText('No connection — warnings paused');
+  await expect(beacon).not.toContainText('SAFE');
+  await expect(page.getByTestId('chip-network')).toHaveAttribute('data-state', 'bad');
   await shot(page, 'v3-drive-phone-offline');
 
   await page.evaluate(() =>
     (window as unknown as { __kkLoopback: Loopback }).__kkLoopback.setOnline(true),
   );
-  await expect(card).toHaveAttribute('data-state', 'running', { timeout: 5_000 });
-  await expect(chip).toHaveAttribute('data-level', 'SAFE');
+  await expect(beacon).toHaveAttribute('data-tone', 'GREEN', { timeout: 5_000 });
   await page.getByTestId('drive-stop').click();
 });

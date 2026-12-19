@@ -7,13 +7,16 @@
  *   node apps/web/scripts/render-film.mjs --out ./film-frames        (in another)
  *
  * Options: --url http://127.0.0.1:4173   --out <folder>   --fps 60   --lang en|hi
- *          --from 0 --to 54   --width 1920 --height 1080   --ffmpeg <path to ffmpeg>
+ *          --from 0 --to <end>   --width 1920 --height 1080   --ffmpeg <path to ffmpeg>
+ *          --audio <wav or mp3>  (default: public/film/audio/film-<lang>.mp3)   --no-audio
+ *          --name <file name of the MP4>
  *
  * The frames and the video are build output: keep them out of the repository.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 
 const arg = (name, fallback) => {
@@ -28,8 +31,11 @@ const lang = arg('lang', 'en');
 const width = Number(arg('width', '1920'));
 const height = Number(arg('height', '1080'));
 const from = Number(arg('from', '0'));
-const to = Number(arg('to', '54'));
 const ffmpeg = arg('ffmpeg', 'ffmpeg');
+const root = fileURLToPath(new URL('..', import.meta.url));
+const audio = process.argv.includes('--no-audio')
+  ? ''
+  : resolve(arg('audio', join(root, 'public', 'film', 'audio', `film-${lang}.mp3`)));
 
 mkdirSync(out, { recursive: true });
 
@@ -55,6 +61,8 @@ await page.addStyleTag({
     '.film-bar,[data-testid="preloader"]{display:none!important}.film-cinema{cursor:none!important}',
 });
 await page.waitForTimeout(2500);
+// The film knows its own length.
+const to = Number(arg('to', String(await page.evaluate(() => window.__kkFilm.end))));
 
 const frames = Math.round((to - from) * fps);
 const started = Date.now();
@@ -82,7 +90,8 @@ for (let i = 0; i <= frames; i++) {
 }
 await browser.close();
 
-const video = join(out, `kohra-kavach-film-${lang}.mp4`);
+const video = join(out, arg('name', `kohra-kavach-film-${lang}.mp4`));
+const withSound = audio !== '' && existsSync(audio);
 const made = spawnSync(
   ffmpeg,
   [
@@ -91,6 +100,11 @@ const made = spawnSync(
     String(fps),
     '-i',
     join(out, 'frame_%05d.jpg'),
+    // The sound track is cut to the same stretch of film as the frames.
+    ...(withSound ? ['-ss', String(from), '-t', String(to - from), '-i', audio] : []),
+    '-map',
+    '0:v',
+    ...(withSound ? ['-map', '1:a', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000'] : []),
     '-c:v',
     'libx264',
     '-pix_fmt',
@@ -105,5 +119,5 @@ const made = spawnSync(
   ],
   { stdio: 'inherit' },
 );
-if (made.status === 0) console.log(`video: ${video}`);
+if (made.status === 0) console.log(`video${withSound ? ' with sound' : ' (silent)'}: ${video}`);
 else console.log(`frames are in ${out}; ffmpeg was not run (pass --ffmpeg <path> to make the MP4)`);

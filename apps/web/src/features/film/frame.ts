@@ -27,10 +27,12 @@ export interface FilmClock {
   /** Called about twelve times a second while the time moves (for React state). */
   onTick: ((t: number) => void) | null;
   onEnd: (() => void) | null;
+  /** Time of the sound track while it is audibly playing (then it leads the picture), else null. */
+  audioTime: (() => number | null) | null;
 }
 
 export function newClock(): FilmClock {
-  return { t: 0, playing: false, onFrame: null, onTick: null, onEnd: null };
+  return { t: 0, playing: false, onFrame: null, onTick: null, onEnd: null, audioTime: null };
 }
 
 export interface Frame {

@@ -23,6 +23,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { useEffect, useRef, useState } from 'react';
 import { distanceParts } from '../../lib/format';
 import type { Lang } from '../../lib/i18n';
+import { CO_LOCATION } from '../../live/coLocation';
 import { useTrafficStore } from '../../live/traffic';
 import type { NavRoute } from './nav/locationApi';
 import { ds } from './strings';
@@ -38,11 +39,12 @@ const blank = (color: string): StyleSpecification => ({
 const BLANK = blank('#e9eef0');
 const BLANK_NIGHT = blank('#121821');
 
+/** Same colours as the beacon: amber = stopped vehicle ahead, red = act now. */
 export const LEVEL_COLOR: Record<AlertLevel, string> = {
   NONE: '#16a34a',
-  ADVISORY: '#2563eb',
-  WARNING: '#f08c00',
-  CRITICAL: '#e5484d',
+  ADVISORY: '#f59e0b',
+  WARNING: '#e5484d',
+  CRITICAL: '#c4161c',
 };
 
 const MY_ROAD = '#2f6fed';
@@ -185,6 +187,8 @@ export interface Obstruction {
   top: number;
   bottom: number;
   left: number;
+  /** Landscape journey: the beacon panel on the right (my arrow goes to the clear left part). */
+  right?: number;
 }
 
 /**
@@ -202,7 +206,7 @@ function navPadding(w: number, h: number, o: Obstruction): PaddingOptions {
     top: Math.round(padTop),
     bottom: Math.round(padBottom),
     left: Math.round(clamp(o.left, 0, w * 0.6)),
-    right: 0,
+    right: Math.round(clamp(o.right ?? 0, 0, w * 0.6)),
   };
 }
 
@@ -595,8 +599,10 @@ export default function DriveMap(props: DriveMapProps) {
         }
       }
 
-      // Other Kohra Kavach vehicles from live telemetry.
-      const list = useTrafficStore.getState().vehicles;
+      // Other Kohra Kavach vehicles from live telemetry (fresh reports only: the store drops a
+      // vehicle 6 s after its last message). Phones in my own vehicle are not drawn (my arrow is
+      // that vehicle; they are counted in the status row as "with you").
+      const list = useTrafficStore.getState().vehicles.filter((v) => !v.coLocated);
       const seen = new Set<string>();
       const wall = Date.now();
       let nearestAhead: { s: VehState; d: number } | null = null;
@@ -646,9 +652,11 @@ export default function DriveMap(props: DriveMapProps) {
           s.kind = kind;
           s.el.dataset.kind = kind;
         }
-        if (kind === 'ahead' && (!nearestAhead || delta < nearestAhead.d))
+        // Alongside me (within the co-location radius) is not "ahead" or "behind": no label.
+        const alongside = Math.abs(delta) <= CO_LOCATION.radiusM;
+        if (kind === 'ahead' && !alongside && (!nearestAhead || delta < nearestAhead.d))
           nearestAhead = { s, d: delta };
-        if (kind === 'behind' && (!nearestBehind || -delta < nearestBehind.d))
+        if (kind === 'behind' && !alongside && (!nearestBehind || -delta < nearestBehind.d))
           nearestBehind = { s, d: -delta };
       }
       for (const [sid, s] of vehicles)
@@ -685,7 +693,7 @@ export default function DriveMap(props: DriveMapProps) {
           const pt = pointAtChainage(cw, clamp(tail, 0, cw.lengthM));
           const y = map.project([pt.lon, pt.lat]).y;
           const minY = o.left > 0 ? 90 : o.top + 40;
-          if (y < minY) st.fitZoom = Math.max(14, Math.min(st.fitZoom, st.zoom) - dt * 1.2);
+          if (y < minY) st.fitZoom = Math.max(14, Math.min(st.fitZoom, st.zoom) - dt * 2.5);
           else if (y > minY + 120) st.fitZoom = Math.min(targetZoom, st.fitZoom + dt * 0.25);
           targetZoom = Math.min(targetZoom, st.fitZoom);
         } else st.fitZoom = 20;

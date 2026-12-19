@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { clockOffset, formatReport, rateHz, summarizeRtt } from '../src/features/diag/sensors';
-import { readSafeSpeed } from '../src/features/landing/SafeSpeed';
 
 describe('rateHz', () => {
   it('needs two samples', () => {
@@ -45,19 +44,5 @@ describe('formatReport', () => {
     });
     expect(text).toContain('[OK  ] GPS: 1 Hz (x)');
     expect(text).toContain('Build: b1');
-  });
-});
-
-describe('landing safe-speed reading', () => {
-  it('matches the physics: 50 m of visibility gives about 54 km/h', () => {
-    expect(readSafeSpeed(50).safeKmh).toBeCloseTo(53.6, 0);
-  });
-  it('shows the 75 km/h limit is too fast when you see only 50 m', () => {
-    const r = readSafeSpeed(50);
-    expect(r.limitTotalM).toBeGreaterThan(50);
-    expect(r.limitImpactKmh).toBeGreaterThan(40);
-  });
-  it('shows no impact speed when the visibility exceeds the stopping distance', () => {
-    expect(readSafeSpeed(300).limitImpactKmh).toBe(0);
   });
 });

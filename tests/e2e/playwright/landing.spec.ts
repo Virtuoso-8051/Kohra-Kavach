@@ -1,8 +1,16 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const shotDir = process.env.KK_SHOT_DIR;
+
+/** The film sits below the problem section and only mounts near the viewport: bring it in, then wait. */
+async function filmReady(page: Page): Promise<void> {
+  await page.getByTestId('film-stage').scrollIntoViewIfNeeded();
+  await expect(page.getByTestId('film')).toHaveAttribute('data-ready', 'true', {
+    timeout: 90_000,
+  });
+}
 
 test.describe('landing page', () => {
   test('shows the headline, the 3D scene and a single Try Drive mode button', async ({ page }) => {
@@ -46,12 +54,24 @@ test.describe('landing page', () => {
     ).toBeVisible();
   });
 
-  test('the safe-speed slider updates the safe speed', async ({ page }) => {
-    await page.goto('/#safe-speed');
-    await page.getByTestId('visibility-slider').fill('50');
-    await expect(page.getByTestId('safe-speed-value')).toHaveText('54');
-    await page.getByTestId('visibility-slider').fill('300');
-    await expect(page.getByTestId('safe-speed-value')).toHaveText('156');
+  test('page order: the problem first, then the film, then AWS and the limits; no safe-speed section', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await expect(page.locator('#limits')).toBeAttached();
+    const order = await page.evaluate(() =>
+      [...document.querySelectorAll('main#main section[id]')].map((el) => el.id),
+    );
+    const at = (id: string) => order.indexOf(id);
+    expect(at('problem')).toBeGreaterThanOrEqual(0);
+    expect(at('problem')).toBeLessThan(at('story'));
+    expect(at('story')).toBeLessThan(at('aws'));
+    expect(at('aws')).toBeLessThan(at('limits'));
+    expect(order).not.toContain('safe-speed');
+    await expect(page.locator('#story')).toContainText('How it works');
+    await expect(page.locator('#story').getByTestId('film')).toBeAttached();
+    // The floating value chips that drifted over headings are gone.
+    await expect(page.getByTestId('valley-chip')).toHaveCount(0);
   });
 
   test('the problem section shows the sourced numbers', async ({ page }) => {
@@ -69,20 +89,15 @@ test.describe('landing page', () => {
     test.setTimeout(180_000);
     await page.goto('/');
     const film = page.getByTestId('film');
-    await expect(film).toHaveAttribute('data-ready', 'true', { timeout: 90_000 });
+    await filmReady(page);
     // The one simulation on the page: a single film canvas, labelled for screen readers.
     await expect(page.getByRole('img', { name: /Simulated 3D film/ })).toHaveCount(1);
     await expect(page.getByTestId('film-stage')).toContainText('Simulated');
     // It starts by itself once the whole frame is on screen, with the first subtitle.
     await page.getByTestId('film-stage').scrollIntoViewIfNeeded();
     await expect(film).toHaveAttribute('data-status', 'playing', { timeout: 30_000 });
-    await expect(page.getByTestId('film-caption')).toHaveAttribute('data-caption', 'fog', {
-      timeout: 60_000,
-    });
-    await expect(page.getByTestId('film-caption')).toContainText('You can see 30 metres');
-    // Never more than one subtitle line.
-    await expect(page.getByTestId('film-caption')).toHaveCount(1);
-
+    // With sound the film keeps real time whatever the frame rate, so the checks below pause it
+    // and step through the story by seeking.
     await page.getByTestId('film-toggle').click();
     await expect(film).toHaveAttribute('data-status', 'paused');
     const seek = (t: number) =>
@@ -90,32 +105,37 @@ test.describe('landing page', () => {
         (x) => (window as unknown as { __kkFilm: { seek(t: number): void } }).__kkFilm.seek(x),
         t,
       );
+    await seek(2);
+    await expect(page.getByTestId('film-caption')).toHaveAttribute('data-caption', 'fog');
+    await expect(page.getByTestId('film-caption')).toContainText('You can see 30 metres');
+    // Never more than one subtitle line.
+    await expect(page.getByTestId('film-caption')).toHaveCount(1);
 
-    await seek(9);
+    await seek(7);
     await expect(film).toHaveAttribute('data-beat', 'without');
     await expect(page.getByTestId('film-caption')).toContainText('Without Kohra Kavach');
-    await seek(18);
+    await seek(14);
     await expect(page.getByTestId('film-caption')).toContainText(
       'Same fog. Same road. With Kohra Kavach.',
     );
     // How it works: every step is a visual with a tiny label.
-    await seek(23.5);
+    await seek(18.5);
     await expect(page.getByTestId('film-label-detect')).toBeVisible();
     await expect(page.getByTestId('film-label-detect')).toContainText('GPS + motion sensors');
-    await seek(31);
+    await seek(27);
     await expect(page.getByTestId('film-label-iot')).toContainText('AWS IoT Core');
     await expect(page.getByTestId('film-label-iot')).toBeVisible();
     await expect(page.getByTestId('film-label-latency')).toContainText('190–290 ms');
     await expect(page.getByTestId('film-label-lambda')).toContainText('AWS Lambda');
     await expect(page.getByTestId('film-label-other')).toContainText('Other side: no alert');
     await expect(page.getByTestId('film-label-other')).toBeVisible();
-    await seek(34);
+    await seek(31);
     await expect(page.getByTestId('film-caption')).toHaveText(
-      'आगे गाड़ी रुकी है · Vehicle stopped ahead, 300 m',
+      'आगे गाड़ियाँ रुकी हैं · Stopped vehicles ahead. 300 metres.',
     );
     await expect(page.getByTestId('film-label-iot')).toBeHidden();
     // Operator side.
-    await seek(44.5);
+    await seek(36.8);
     const op = page.getByTestId('film-operator');
     await expect(op).toBeVisible();
     await expect(op).toContainText('Incident opened · km 112');
@@ -123,13 +143,16 @@ test.describe('landing page', () => {
     await expect(op).toContainText('Operator acknowledges');
     await expect(op).toContainText('AWS Step Functions workflow');
     // Result from the real Monte Carlo run, then the wordmark and one call to action.
-    await seek(48.5);
+    await seek(40);
     const result = page.getByTestId('film-result');
     await expect(result).toBeVisible();
     await expect(result).toContainText('92%');
     await expect(result).toContainText('16,800 simulated fog pile-ups on AWS');
     await expect(result).toContainText('17.4 → 1.46 collisions per pile-up at 30 m visibility');
-    await seek(53);
+    await expect(page.getByTestId('film-caption')).toHaveText(
+      '16,800 simulated fog pile-ups on AWS: 92% fewer collisions.',
+    );
+    await seek(45);
     await expect(page.getByTestId('film-outro')).toBeVisible();
     await expect(page.getByTestId('film-cta')).toHaveAttribute('href', '/drive');
     if (shotDir) {
@@ -150,9 +173,7 @@ test.describe('landing page', () => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto('/?autoplay=0');
-    await expect(page.getByTestId('film')).toHaveAttribute('data-ready', 'true', {
-      timeout: 90_000,
-    });
+    await filmReady(page);
     await page.getByTestId('film-cinema').click();
     const box = await page.getByTestId('film-stage').boundingBox();
     expect(box).toEqual({ x: 0, y: 0, width: 1920, height: 1080 });
@@ -167,9 +188,7 @@ test.describe('landing page', () => {
       .toBeLessThan(1400);
     // The same clean frame straight from a link, for recording.
     await page.goto('/?cinema=1&autoplay=0');
-    await expect(page.getByTestId('film')).toHaveAttribute('data-ready', 'true', {
-      timeout: 90_000,
-    });
+    await filmReady(page);
     expect(await page.getByTestId('film-stage').boundingBox()).toEqual({
       x: 0,
       y: 0,
@@ -182,12 +201,10 @@ test.describe('landing page', () => {
     test.setTimeout(120_000);
     await page.addInitScript(() => localStorage.setItem('kk.lang', 'hi'));
     await page.goto('/?t=3');
-    await expect(page.getByTestId('film')).toHaveAttribute('data-ready', 'true', {
-      timeout: 90_000,
-    });
+    await filmReady(page);
     await expect(page.getByTestId('film-caption')).toContainText('घना कोहरा');
     await page.evaluate(() =>
-      (window as unknown as { __kkFilm: { seek(t: number): void } }).__kkFilm.seek(31),
+      (window as unknown as { __kkFilm: { seek(t: number): void } }).__kkFilm.seek(27),
     );
     await expect(page.getByTestId('film-label-other')).toContainText('दूसरी ओर');
   });
@@ -201,10 +218,9 @@ test.describe('landing page', () => {
     });
     const sky = page.waitForResponse((r) => r.url().endsWith('/film/dawn_sky_1k.hdr'));
     await page.goto('/');
+    await page.getByTestId('film-stage').scrollIntoViewIfNeeded();
     expect((await sky).ok()).toBe(true);
-    await expect(page.getByTestId('film')).toHaveAttribute('data-ready', 'true', {
-      timeout: 90_000,
-    });
+    await filmReady(page);
     await page.waitForTimeout(1500);
     expect(bad).toEqual([]);
   });
@@ -217,7 +233,7 @@ test.describe('landing page', () => {
     const page = await context.newPage();
     await page.goto('/');
     const film = page.getByTestId('film');
-    await expect(film).toHaveAttribute('data-ready', 'true', { timeout: 90_000 });
+    await filmReady(page);
     await expect(page.getByTestId('film-play')).toBeVisible();
     await expect(film).toHaveAttribute('data-status', 'idle');
     await page.getByTestId('film-chapter-result').click();
@@ -245,10 +261,38 @@ test.describe('landing page', () => {
     await expect(words).toHaveAttribute('open', '');
     await expect(words).toContainText('AWS IoT Core over MQTT');
     await expect(words).toContainText('92% fewer collisions');
-    await page.goto('/#safe-speed');
-    await page.getByTestId('visibility-slider').fill('50');
-    await expect(page.getByTestId('safe-speed-value')).toHaveText('54');
     await context.close();
+  });
+
+  test('explainer film: sound toggle is visible, remembered, and the track is served', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await page.goto('/?autoplay=0');
+    const film = page.getByTestId('film');
+    await filmReady(page);
+    const sound = page.getByTestId('film-sound');
+    await expect(sound).toBeVisible();
+    await expect(sound).toHaveAttribute('aria-pressed', 'true');
+    await expect(sound).toHaveAccessibleName('Sound on');
+    await sound.click();
+    await expect(sound).toHaveAttribute('aria-pressed', 'false');
+    await expect(film).toHaveAttribute('data-sound', 'off');
+    await page.reload();
+    await filmReady(page);
+    await expect(page.getByTestId('film-sound')).toHaveAttribute('aria-pressed', 'false');
+    await page.getByTestId('film-sound').click();
+    await expect(page.getByTestId('film-sound')).toHaveAttribute('aria-pressed', 'true');
+    // A click on Play starts the film; with sound on it is either playing or waiting for a tap.
+    await page.getByTestId('film-stage').scrollIntoViewIfNeeded();
+    await page.getByTestId('film-play').click();
+    await expect(page.getByTestId('film')).toHaveAttribute('data-status', 'playing');
+    await expect(page.getByTestId('film')).toHaveAttribute('data-sound', /^(on|blocked)$/);
+    for (const lang of ['en', 'hi']) {
+      const res = await page.request.get(`/film/audio/film-${lang}.mp3`);
+      expect(res.ok()).toBe(true);
+      expect(Number(res.headers()['content-length'] ?? 0)).toBeGreaterThan(200_000);
+    }
   });
 
   test('the architecture diagram explains a service on hover', async ({ page }) => {
@@ -296,9 +340,7 @@ test.describe('landing page', () => {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 
-  test('3D valley background rides the scroll, keeps text readable and has chips', async ({
-    page,
-  }) => {
+  test('3D valley background rides the scroll and keeps text readable', async ({ page }) => {
     await page.goto('/');
     const canvas = page.getByTestId('valley-bg').locator('canvas');
     await expect(canvas).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
@@ -317,7 +359,6 @@ test.describe('landing page', () => {
     await expect
       .poll(async () => Number(await canvas.getAttribute('data-u')), { timeout: 10_000 })
       .toBeGreaterThan(u0 + 0.2);
-    await expect(page.getByTestId('valley-chip').first()).toBeAttached();
     if (shotDir) {
       await page.waitForTimeout(2500);
       await page.screenshot({ path: join(shotDir, 'v4-landing-mid-scroll.png') });

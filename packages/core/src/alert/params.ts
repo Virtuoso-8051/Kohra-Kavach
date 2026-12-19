@@ -141,6 +141,84 @@ export const ALERT_PARAMS = defineParams('alert', {
     range: [20, 500],
     provenance: { kind: 'ENGINEERING', ref: 'Kohra Kavach design', note: 'Round numbers drivers can picture.' },
   },
+  // --- Drive screen: following distance, the status beacon and the safe-speed display -----------
+  followSafeGapS: {
+    value: 2,
+    unit: 's',
+    description: 'Following distance: a time gap to the Kohra Kavach vehicle ahead below this is too short (amber beacon).',
+    range: [1, 4],
+    provenance: {
+      kind: 'REGULATION',
+      ref: 'The "two-second rule" taught in driver handbooks, e.g. The Highway Code (UK), rule 126: at least a two-second gap on fast roads',
+    },
+  },
+  followCriticalGapS: {
+    value: 1,
+    unit: 's',
+    description: 'Following distance: a time gap below this is dangerous (red beacon, beep).',
+    range: [0.5, 2],
+    provenance: {
+      kind: 'ENGINEERING',
+      ref: 'Kohra Kavach design',
+      note: 'Below one reaction time (t_r = 1.5 s) a driver cannot respond before reaching the vehicle ahead; 1 s marks "act now" with margin for 1 Hz telemetry.',
+    },
+  },
+  fallbackSpeedLimitMps: {
+    value: 27.78,
+    unit: 'm/s',
+    description:
+      'Road speed limit (100 km/h) used when the corridor has no mapped limit. The fog safe speed is shown only when it is below the road limit, i.e. when visibility is what limits the driver.',
+    range: [8, 34],
+    provenance: {
+      kind: 'REGULATION',
+      ref: 'Ministry of Road Transport and Highways (India), notification of 6 April 2018 on maximum speeds: 100 km/h for cars (M1) on four-lane national highways',
+    },
+  },
+  coLocatedRadiusM: {
+    value: 15,
+    unit: 'm',
+    description:
+      'Another phone within this distance of mine (or within the GPS accuracy radii, if larger), moving like me, is in my own vehicle or right next to me: never an alarm source.',
+    range: [5, 40],
+    provenance: {
+      kind: 'ENGINEERING',
+      ref: 'Kohra Kavach design',
+      note: 'Phone GPS error is 5-10 m in open sky (MEASURED on the 18/19 Dec field tests: two phones in one car 3-12 m apart); 15 m keeps a real vehicle 2 s ahead at 30 km/h (17 m) outside it.',
+    },
+  },
+  coLocatedSpeedDiffMps: {
+    value: 1.5,
+    unit: 'm/s',
+    description: 'Two phones count as one vehicle only while their speeds differ by at most this much.',
+    range: [0.5, 6],
+    provenance: {
+      kind: 'ENGINEERING',
+      ref: 'Kohra Kavach design',
+      note: 'GPS Doppler speed is good to about 0.5 m/s; 1.5 m/s (5 km/h) keeps a follower that is still rolling towards a stopped vehicle (19 Dec take 3: 2.5 m/s at 12-16 m) out of the merge, so it is warned.',
+    },
+  },
+  coLocatedHoldS: {
+    value: 5,
+    unit: 's',
+    description: 'Two phones are merged into one vehicle only after the co-location test has held for this long (unmerged at once).',
+    range: [1, 30],
+    provenance: {
+      kind: 'ENGINEERING',
+      ref: 'Kohra Kavach design',
+      note: 'Five 1 Hz telemetry messages: a vehicle that merely passes or reaches another one is never merged, while two phones in one car merge within seconds of the start.',
+    },
+  },
+  coLocatedHeadingDiffDeg: {
+    value: 45,
+    unit: 'deg',
+    description: 'Two moving phones count as one vehicle only while their courses differ by at most this much.',
+    range: [10, 90],
+    provenance: {
+      kind: 'ENGINEERING',
+      ref: 'Kohra Kavach design',
+      note: 'GPS course noise at low speed is 10-30°; oncoming or crossing traffic differs by 90° or more.',
+    },
+  },
 });
 
 export type AlertParams = ReturnType<typeof alertParams>;

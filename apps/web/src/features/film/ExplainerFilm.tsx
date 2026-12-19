@@ -1,8 +1,8 @@
 /**
- * The Kohra Kavach explainer film: a 54 second real-time 3D film that tells the whole idea.
- * This component is the player: a 16:9 stage, one-line subtitles, the operator and result
- * overlays, a scrubber with chapters, and a cinema mode (clean 16:9 frame, no page chrome) for
- * screen recording. The scene itself is lazy-loaded; phones and weak GPUs get a lighter version,
+ * The Kohra Kavach explainer film: a 45 second real-time 3D film, with narration and sound, that
+ * tells the whole idea. This component is the player: a 16:9 stage, one-line subtitles, the
+ * operator and result overlays, a scrubber with chapters, a sound switch, and a cinema mode (clean
+ * 16:9 frame, no page chrome) for screen recording. The scene itself is lazy-loaded; phones and weak GPUs get a lighter version,
  * reduced motion never autoplays, and without WebGL the same story is told in words.
  */
 import { Canvas, type RootState } from '@react-three/fiber';
@@ -16,6 +16,7 @@ import {
   RotateCcw,
   UserRound,
   Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -29,6 +30,7 @@ import { useLite } from '../landing/scene/useLite';
 import './film.css';
 import { HERO, runFilm } from './filmSim';
 import { newClock, newFrame } from './frame';
+import { useFilmSound } from './useFilmSound';
 import { CAPTIONS, CHAPTER_NAMES, LABELS, TRANSCRIPT, fill, filmResult } from './strings';
 import {
   BEATS,
@@ -97,6 +99,8 @@ export function ExplainerFilm() {
   const [dprScale, setDprScale] = useState(1);
   const [autoTier, setAutoTier] = useState<FilmTier>(2);
   const tier: FilmTier = params.tier ?? (lite ? 0 : autoTier);
+  // A pinned time (?t=) is a still for screenshots and frame-by-frame renders: never any sound.
+  const sound = useFilmSound(clock, lang, near && params.t === null);
 
   const host = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -183,11 +187,14 @@ export function ExplainerFilm() {
       setCue(cueAt(t)?.id ?? null);
       setBeat(beatAt(t).id);
     };
-    clock.onEnd = () => setStatus('ended');
+    clock.onEnd = () => {
+      sound.pause();
+      setStatus('ended');
+    };
     return () => {
       clock.onFrame = clock.onTick = clock.onEnd = null;
     };
-  }, [clock, paint, params.t, params.tier]);
+  }, [clock, paint, params.t, params.tier, sound.pause]);
 
   // After React has put a new subtitle or overlay in the DOM, style it for the current film time.
   useEffect(() => {
@@ -201,9 +208,10 @@ export function ExplainerFilm() {
       setCue(cueAt(clock.t)?.id ?? null);
       setBeat(beatAt(clock.t).id);
       paint(clock.t);
+      sound.seek(clock.t);
       invalidate.current?.();
     },
-    [clock, paint],
+    [clock, paint, sound.seek],
   );
 
   const play = useCallback(() => {
@@ -211,18 +219,23 @@ export function ExplainerFilm() {
     clock.playing = true;
     autoPaused.current = false;
     setStatus('playing');
-  }, [clock, seek]);
+    // From a click this starts with sound; on scroll-in the browser may refuse, and the film
+    // then runs silently with a "Tap for sound" button.
+    sound.play();
+  }, [clock, seek, sound.play]);
 
   const pause = useCallback(() => {
     clock.playing = false;
+    sound.pause();
     setStatus((s) => (s === 'playing' ? 'paused' : s));
-  }, [clock]);
+  }, [clock, sound.pause]);
 
   const replay = useCallback(() => {
     seek(0);
     clock.playing = true;
     setStatus('playing');
-  }, [clock, seek]);
+    sound.play();
+  }, [clock, seek, sound.play]);
 
   // Mount the canvas when near the viewport. Start once nearly the whole frame (subtitles included)
   // is visible and stop when most of it has left; the gap keeps a slow scroll from toggling playback.
@@ -346,7 +359,13 @@ export function ExplainerFilm() {
   }, []);
 
   const cueDef = cue ? (CUES.find((c) => c.id === cue) ?? null) : null;
-  const captionText = cue ? fill(CAPTIONS[cue][lang], { d: heroDist }) : '';
+  const captionText = cue
+    ? fill(CAPTIONS[cue][lang], {
+        d: heroDist,
+        runs: result.runs.toLocaleString('en-IN'),
+        pct: result.fewerPct,
+      })
+    : '';
   const withSide = beat === 'how' || beat === 'operator';
   const acked = uiT >= FX.ack[0] + 0.15;
   const active = status === 'playing' && (onScreen || cinema);
@@ -366,6 +385,7 @@ export function ExplainerFilm() {
       data-lite={lite}
       data-tier={tier}
       data-time={uiT.toFixed(1)}
+      data-sound={!sound.on ? 'off' : sound.blocked ? 'blocked' : 'on'}
       onKeyDown={onKeyDown}
     >
       <div ref={stage} className="film-stage" data-testid="film-stage">
@@ -510,6 +530,18 @@ export function ExplainerFilm() {
           )}
         </div>
 
+        {sound.on && sound.blocked && status === 'playing' && (
+          <button
+            type="button"
+            className="film-tapsound"
+            onClick={sound.unblock}
+            data-testid="film-tap-sound"
+          >
+            <VolumeX aria-hidden />
+            {L('tapSound')}
+          </button>
+        )}
+
         {gl && ready && status === 'idle' && (
           <button type="button" className="film-bigplay" onClick={play} data-testid="film-play">
             <span className="film-bigplay-ico">
@@ -568,6 +600,18 @@ export function ExplainerFilm() {
         <span className="film-time tabular" aria-hidden>
           {fmt(uiT)} / {fmt(FILM_END_S)}
         </span>
+        <button
+          type="button"
+          className="film-btn"
+          onClick={sound.toggle}
+          aria-label={sound.on ? L('soundOn') : L('soundOff')}
+          aria-pressed={sound.on}
+          title={sound.on ? L('soundOn') : L('soundOff')}
+          data-testid="film-sound"
+          disabled={!gl}
+        >
+          {sound.on ? <Volume2 aria-hidden /> : <VolumeX aria-hidden />}
+        </button>
         <button
           type="button"
           className="film-btn"

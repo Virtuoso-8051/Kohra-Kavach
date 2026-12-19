@@ -28,14 +28,20 @@ const variants = [
 const browser = await chromium.launch();
 try {
   for (const v of variants) {
-    const page = await browser.newPage({ viewport: { width: v.size, height: v.size }, deviceScaleFactor: 1 });
+    const page = await browser.newPage({
+      viewport: { width: v.size, height: v.size },
+      deviceScaleFactor: 1,
+    });
     const mark = Math.round(v.size * v.markScale);
     await page.setContent(
       `<!doctype html><html><body style="margin:0;width:${v.size}px;height:${v.size}px;display:grid;place-items:center;background:${v.background}">` +
         `<div style="width:${mark}px;height:${mark}px">${svg.replace('<svg ', `<svg width="${mark}" height="${mark}" `)}</div>` +
         `</body></html>`,
     );
-    await page.screenshot({ path: `${outDir}${v.file}`, omitBackground: v.background === 'transparent' });
+    await page.screenshot({
+      path: `${outDir}${v.file}`,
+      omitBackground: v.background === 'transparent',
+    });
     await page.close();
     console.log(`wrote icons/${v.file}`);
   }

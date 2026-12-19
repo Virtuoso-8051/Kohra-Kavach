@@ -278,7 +278,9 @@
   font-weight: 420;
   letter-spacing: -0.025em;
   color: var(--film-ink);
-  text-shadow: none;
+  text-shadow:
+    0 0 0.5em rgb(233 238 243 / 0.95),
+    0 0 1.2em rgb(233 238 243 / 0.9);
   transform: translateX(-50%) translateY(var(--rise, 0));
 }
 
@@ -612,6 +614,47 @@
   fill: currentColor;
 }
 
+/* Sound is wanted but the browser has not allowed it yet: one clear, pulsing button. */
+.film-tapsound {
+  position: absolute;
+  top: 2.2cqw;
+  left: 50%;
+  z-index: 41;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+  padding: 0.55em 1.1em 0.55em 0.85em;
+  border: 0;
+  border-radius: 999px;
+  font-size: clamp(12px, 1.3cqw, 24px);
+  font-weight: 650;
+  color: #fff;
+  background: linear-gradient(180deg, #2f8bff, #0a63d8);
+  box-shadow: 0 0.6em 1.6em -0.5em rgb(14 107 255 / 0.8);
+  transform: translateX(-50%);
+  cursor: pointer;
+  animation: film-tap 1.5s ease-in-out infinite;
+}
+
+.film-tapsound svg {
+  width: 1.2em;
+  height: 1.2em;
+}
+
+@keyframes film-tap {
+  0%,
+  100% {
+    box-shadow:
+      0 0.6em 1.6em -0.5em rgb(14 107 255 / 0.8),
+      0 0 0 0 rgb(14 107 255 / 0.5);
+  }
+  50% {
+    box-shadow:
+      0 0.6em 1.6em -0.5em rgb(14 107 255 / 0.8),
+      0 0 0 0.7em rgb(14 107 255 / 0);
+  }
+}
+
 /* ---- Controls --------------------------------------------------------------------------------- */
 .film-bar {
   display: flex;
@@ -855,7 +898,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .film-loading-dot {
+  .film-loading-dot,
+  .film-tapsound {
     animation: none;
   }
 }

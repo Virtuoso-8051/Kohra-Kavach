@@ -9,7 +9,9 @@ import type { Corridor, RecordingLine } from '@kk/core/protocol';
 import { topicMatchesFilter } from '../../src/lib/realtime/topicMatch';
 import { createEventBus, type BusEvent } from '../../src/lib/events/bus';
 import type { MessageSchema } from '../../src/lib/realtime';
+import { CoLocationTracker } from '../../src/live/coLocation';
 import { LivePipeline, type LiveMode } from '../../src/live/pipeline';
+import { TrafficWatcher } from '../../src/live/traffic';
 import type { LiveTransport } from '../../src/live/transport';
 import type { AlertLevel } from '@kk/core/protocol';
 
@@ -23,6 +25,8 @@ export interface ReplayFrame {
   hazardId: string | null;
   matchConf: number | null;
   distanceM: number | null;
+  /** Phones judged to be in this phone's own vehicle at this frame (co-location option). */
+  coLocated: string[];
 }
 
 export interface ReplayResult {
@@ -58,6 +62,11 @@ export interface ReplayOptions {
   cw?: string | null;
   /** Deliver the MQTT messages the phone received in the field (default true for one phone). */
   deliverRecorded?: boolean;
+  /**
+   * Run the session's telemetry watcher and co-location test (src/live/session.ts) next to each
+   * pipeline: phones in the same vehicle never alarm each other. Default false (pipeline only).
+   */
+  coLocation?: boolean;
 }
 
 /** Replay one recording (field messages delivered as recorded). */
@@ -99,6 +108,15 @@ export async function replayMany(
   type Item = { t: number; i: number; run: () => void };
   const items: Item[] = [];
   let i = 0;
+  const traffic: Array<TrafficWatcher | null> = [];
+  const lastFix: Array<{
+    lat: number;
+    lon: number;
+    headingDeg: number | null;
+    accuracyM: number;
+  } | null> = [];
+  const lastChainage: Array<number | null> = [];
+  const trackers: Array<CoLocationTracker | null> = [];
   const results: ReplayResult[] = recordings.map((lines, idx) => {
     const s = sessionSettings(lines);
     let offset = 0;
@@ -149,8 +167,31 @@ export async function replayMany(
       now: () => t,
       cwOverride: opts.cw !== undefined ? opts.cw : s.cw,
     });
+    traffic.push(
+      opts.coLocation
+        ? new TrafficWatcher({
+            corridor,
+            sid: s.sid,
+            transport,
+            now: () => t,
+            serverNow: () => t + offset,
+          })
+        : null,
+    );
+    lastFix.push(null);
+    lastChainage.push(null);
+    // As the session: no merging at walking pace.
+    trackers.push(s.mode === 'WALKING' ? null : new CoLocationTracker());
     for (const l of lines) {
-      if (l.type === 'gps') items.push({ t: l.tMs, i: i++, run: () => pipeline.onGps(l) });
+      if (l.type === 'gps')
+        items.push({
+          t: l.tMs,
+          i: i++,
+          run: () => {
+            lastFix[idx] = l;
+            pipeline.onGps(l);
+          },
+        });
       else if (l.type === 'motion')
         for (const r of l.rows) {
           const tm = l.t0Ms + r[0];
@@ -189,8 +230,34 @@ export async function replayMany(
     t = next;
     results.forEach((res, idx) => {
       if (next < starts[idx]! || next > ends[idx]!) return;
+      const tw = traffic[idx];
+      let co = new Set<string>();
+      const tracker = trackers[idx];
+      if (tw && tracker) {
+        // As the live session does before every tick (session.ts).
+        const before = res.pipeline.stats();
+        const fx = lastFix[idx];
+        co = tracker.update(
+          fx
+            ? {
+                lat: fx.lat,
+                lon: fx.lon,
+                cw: before.position && lastChainage[idx] !== null ? before.position.cw : null,
+                chainageM: before.position ? lastChainage[idx]! : null,
+                speedMps: before.speedMps,
+                headingDeg: fx.headingDeg,
+                accuracyM: fx.accuracyM,
+              }
+            : null,
+          tw.list(lastChainage[idx]),
+          t,
+        );
+        res.pipeline.setCoLocated(co);
+      }
       const f = res.pipeline.tick();
       const pos = res.pipeline.stats().position;
+      lastChainage[idx] = pos ? f.chainageM : null;
+      tw?.follow(pos);
       res.frames.push({
         tMs: t,
         level: f.alert.level,
@@ -201,6 +268,7 @@ export async function replayMany(
         hazardId: f.alert.hazard?.hazardId ?? null,
         matchConf: pos?.matchConf ?? null,
         distanceM: pos?.distanceM ?? null,
+        coLocated: [...co],
       });
     });
     await settle();

@@ -37,6 +37,11 @@ export interface PlayRequest {
   priority: number;
   /** Called once per clip with whether it actually played (for the flight recorder). */
   onResult?: (id: string, played: boolean) => void;
+  /**
+   * Called when a clip could not be played because it is missing or failed to load (not when it
+   * was superseded by a more urgent one): Drive sounds a beep instead, so an alarm is never silent.
+   */
+  onUnavailable?: (id: string) => void;
 }
 
 interface QueueItem {
@@ -44,6 +49,7 @@ interface QueueItem {
   lang: Lang;
   priority: number;
   onResult?: ((id: string, played: boolean) => void) | undefined;
+  onUnavailable?: ((id: string) => void) | undefined;
 }
 
 type FetchLike = (input: string) => Promise<Response>;
@@ -111,9 +117,15 @@ export class AudioQueue {
   play(request: PlayRequest): void {
     if (request.ids.length === 0) return;
     if (!this.ctx) {
-      for (const id of request.ids) request.onResult?.(id, false);
+      for (const id of request.ids) {
+        request.onResult?.(id, false);
+        request.onUnavailable?.(id);
+      }
       return;
     }
+    // A context suspended by the browser (screen off, another app took audio) resumes here; the
+    // page was unlocked by a tap earlier, so no new gesture is needed.
+    if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => undefined);
     if (this.current && request.priority > this.current.priority) this.interrupt();
     // Drop queued clips of lower priority: they are stale once a more urgent message exists.
     const dropped = this.queue.filter((q) => q.priority < request.priority);
@@ -125,6 +137,7 @@ export class AudioQueue {
         lang: request.lang,
         priority: request.priority,
         onResult: request.onResult,
+        onUnavailable: request.onUnavailable,
       });
     }
     void this.pump();
@@ -176,6 +189,7 @@ export class AudioQueue {
         const ctx = this.ctx;
         if (!buffer || !ctx) {
           item.onResult?.(item.id, false);
+          item.onUnavailable?.(item.id);
           continue;
         }
         const source = ctx.createBufferSource();
@@ -195,16 +209,30 @@ export class AudioQueue {
     }
   }
 
+  /**
+   * Fetch and decode clips ahead of time (call after unlock): the first alarm must not wait for the
+   * network, which may be gone exactly then.
+   */
+  async preload(lang: Lang, ids: readonly string[]): Promise<number> {
+    const got = await Promise.all(ids.map((id) => this.buffer(lang, id)));
+    return got.filter((b) => b !== null).length;
+  }
+
   private manifest(lang: Lang): Promise<Set<string> | null> {
     let p = this.manifests.get(lang);
     if (!p) {
-      p = this.fetchImpl(`${this.base}/${lang}/manifest.json`)
+      const req = this.fetchImpl(`${this.base}/${lang}/manifest.json`)
         .then(async (res) => {
           if (!res.ok || (res.headers.get('content-type') ?? '').includes('text/html')) return null;
           const m = parseVoiceManifest(await res.json(), lang);
           return m ? new Set(m.clips.map((c) => c.id)) : null;
         })
         .catch(() => null);
+      // A failed load (offline for a moment) is retried on the next call, never cached for good.
+      void req.then((ids) => {
+        if (ids === null && this.manifests.get(lang) === req) this.manifests.delete(lang);
+      });
+      p = req;
       this.manifests.set(lang, p);
     }
     return p;
@@ -217,9 +245,14 @@ export class AudioQueue {
     let p = this.buffers.get(key);
     if (!p) {
       const ctx = this.ctx;
-      p = this.fetchImpl(`${this.base}/${lang}/${id}.mp3`)
+      const req = this.fetchImpl(`${this.base}/${lang}/${id}.mp3`)
         .then(async (res) => (res.ok ? ctx.decodeAudioData(await res.arrayBuffer()) : null))
         .catch(() => null);
+      // As above: a clip that failed to load is fetched again next time it is needed.
+      void req.then((b) => {
+        if (b === null && this.buffers.get(key) === req) this.buffers.delete(key);
+      });
+      p = req;
       this.buffers.set(key, p);
     }
     return p;

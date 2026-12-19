@@ -78,6 +78,11 @@ const SUBACK_FAILURE = 128;
 export const STALL_AFTER_MS = 8_000;
 const STALL_TX_RECENT_MS = 3_000;
 const STALL_CHECK_MS = 2_000;
+/**
+ * While the browser says it is offline, look again this often: the 'online' event can be missed
+ * (a backgrounded tab, a Wi-Fi to mobile-data switch), and then the link would never come back.
+ */
+export const OFFLINE_POLL_MS = 5_000;
 
 export interface PublishOptions {
   qos?: 0 | 1;
@@ -132,6 +137,16 @@ export class RealtimeManager {
     this.listenToNetwork();
     useRealtimeStore.setState({ attempt: 0, lastError: null });
     this.closeClient();
+    void this.open();
+  }
+
+  /**
+   * The page is visible again or the network came back: reconnect now instead of waiting for a
+   * backoff timer that the browser may have throttled while the screen was off.
+   */
+  resume(): void {
+    if (!this.wanted || this.client) return;
+    useRealtimeStore.setState({ attempt: 0 });
     void this.open();
   }
 
@@ -286,6 +301,13 @@ export class RealtimeManager {
     }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       this.setStatus('offline');
+      this.clearRetry();
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false)
+          this.scheduleReconnect();
+        else this.resume();
+      }, OFFLINE_POLL_MS);
       return;
     }
     const { attempt } = useRealtimeStore.getState();
@@ -417,12 +439,11 @@ export class RealtimeManager {
   private listenToNetwork(): void {
     if (this.listening || typeof window === 'undefined') return;
     this.listening = true;
-    window.addEventListener('online', () => {
-      if (this.wanted && !this.client) {
-        useRealtimeStore.setState({ attempt: 0 });
-        void this.open();
-      }
-    });
+    window.addEventListener('online', () => this.resume());
+    if (typeof document !== 'undefined')
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') this.resume();
+      });
     window.addEventListener('offline', () => {
       if (this.wanted) this.setStatus('offline');
     });

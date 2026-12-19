@@ -432,3 +432,341 @@
 .kk-off-kavach {
   border: 1px solid var(--d-warning);
 }
+
+/* ---------- Running journey: the beacon panel (one status circle) ---------- */
+.kk-drive {
+  /* Beacon diameter: big on phones, capped on tablets, smaller on short landscape phones. */
+  --kk-beacon: clamp(104px, min(30vw, 21svh), 172px);
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .kk-drive {
+    --kk-beacon: clamp(88px, 24svh, 112px);
+  }
+}
+.kk-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-radius: 26px;
+  padding: 10px 12px 10px;
+}
+.kk-panel-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.kk-panel-speed {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-left: 4px;
+}
+.kk-speed-num {
+  font-size: clamp(34px, calc(var(--kk-beacon) * 0.36), 60px);
+}
+.kk-limit-sign {
+  display: inline-flex;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 4px solid #e5484d;
+  background: #fff;
+  color: #0b0f14;
+  font-weight: 800;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 4px 10px -5px rgb(0 0 0 / 0.5);
+}
+.kk-panel-action {
+  display: flex;
+  justify-content: flex-end;
+}
+.kk-stop {
+  width: clamp(72px, calc(var(--kk-beacon) * 0.66), 104px);
+  height: clamp(72px, calc(var(--kk-beacon) * 0.66), 104px);
+}
+.kk-beacon-line {
+  margin: 0;
+  text-align: center;
+  font-weight: 800;
+  font-size: clamp(17px, 2.6svh, 24px);
+  line-height: 1.2;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  color: var(--d-text);
+}
+.kk-beacon-line[data-tone='RED'] {
+  color: #b4161c;
+}
+[data-palette='night'] .kk-beacon-line[data-tone='RED'] {
+  color: #ff8a8e;
+}
+.kk-beacon-line[data-tone='AMBER'] {
+  color: #8a4b00;
+}
+[data-palette='night'] .kk-beacon-line[data-tone='AMBER'] {
+  color: #ffc46b;
+}
+.kk-status-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}
+.kk-dots {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kk-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  border-radius: 999px;
+  border: 1px solid var(--d-border);
+  background: var(--d-surface);
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--d-text);
+}
+.kk-why {
+  display: inline-flex;
+  min-height: 44px;
+  min-width: 44px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 0 12px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--d-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* The beacon itself */
+.kk-beacon {
+  --b-fill: #16a34a;
+  --b-fill-2: #0f7a37;
+  --b-fg: #fff;
+  --b-ring: rgb(22 163 74 / 0.55);
+  position: relative;
+  display: grid;
+  width: var(--kk-beacon);
+  height: var(--kk-beacon);
+  flex-shrink: 0;
+  place-items: center;
+  margin-inline: 6px;
+  border-radius: 50%;
+  isolation: isolate;
+}
+.kk-beacon[data-tone='AMBER'] {
+  --b-fill: #ffb020;
+  --b-fill-2: #e88600;
+  --b-fg: #1a1100;
+  --b-ring: rgb(245 158 11 / 0.6);
+}
+.kk-beacon[data-tone='RED'] {
+  --b-fill: #ec3b41;
+  --b-fill-2: #b81d23;
+  --b-fg: #fff;
+  --b-ring: rgb(229 72 77 / 0.7);
+}
+.kk-beacon[data-tone='PAUSED'] {
+  --b-fill: #5b6676;
+  --b-fill-2: #3b4452;
+  --b-fg: #fff;
+  --b-ring: rgb(91 102 118 / 0.5);
+}
+[data-palette='night'] .kk-beacon[data-tone='GREEN'] {
+  --b-fill: #1f8a4a;
+  --b-fill-2: #135a30;
+}
+[data-palette='night'] .kk-beacon[data-tone='AMBER'] {
+  --b-fill: #e39a1c;
+  --b-fill-2: #b26b00;
+}
+[data-palette='night'] .kk-beacon[data-tone='RED'] {
+  --b-fill: #d4363c;
+  --b-fill-2: #8f161b;
+}
+.kk-beacon-core {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--b-fg);
+  background:
+    radial-gradient(circle at 35% 28%, rgb(255 255 255 / 0.28), transparent 55%),
+    linear-gradient(160deg, var(--b-fill), var(--b-fill-2));
+  /* White rim + dark outline: readable on a bright map in sunlight and on the dark night map. */
+  box-shadow:
+    0 0 0 4px #fff,
+    0 0 0 5.5px rgb(11 15 20 / 0.35),
+    0 14px 28px -10px rgb(11 15 20 / 0.55);
+  transition: background 200ms ease;
+}
+[data-palette='night'] .kk-beacon-core {
+  box-shadow:
+    0 0 0 3px rgb(230 234 240 / 0.85),
+    0 14px 28px -10px rgb(0 0 0 / 0.8);
+}
+.kk-beacon[data-tone='PAUSED'] .kk-beacon-core {
+  outline: 3px dashed rgb(255 255 255 / 0.75);
+  outline-offset: -10px;
+}
+.kk-beacon-num {
+  font-size: calc(var(--kk-beacon) * 0.36);
+  font-weight: 900;
+  line-height: 0.95;
+  letter-spacing: -0.02em;
+}
+.kk-beacon-unit {
+  margin-top: 1px;
+  font-size: calc(var(--kk-beacon) * 0.15);
+  font-weight: 800;
+  line-height: 1;
+  opacity: 0.92;
+}
+.kk-beacon-icon {
+  width: calc(var(--kk-beacon) * 0.34);
+  height: calc(var(--kk-beacon) * 0.34);
+  stroke-width: 2.4;
+}
+.kk-beacon-word {
+  margin-top: 2px;
+  font-size: clamp(11px, calc(var(--kk-beacon) * 0.11), 16px);
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+.kk-beacon-badge {
+  position: absolute;
+  z-index: 2;
+  right: 2px;
+  top: 2px;
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: #3b4452;
+  color: #fff;
+}
+.kk-beacon-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 5px solid var(--b-ring);
+  opacity: 0;
+  pointer-events: none;
+}
+.kk-beacon[data-tone='AMBER'] .kk-beacon-ring:not(.kk-beacon-ring-2) {
+  opacity: 1;
+  inset: -7px;
+}
+.kk-beacon[data-pulse='slow'] .kk-beacon-ring {
+  animation: kk-beacon-pulse 1.6s ease-out infinite;
+}
+.kk-beacon[data-pulse='slow'] .kk-beacon-ring-2 {
+  animation-delay: 0.8s;
+}
+.kk-beacon[data-pulse='fast'] .kk-beacon-ring {
+  border-width: 7px;
+  animation: kk-beacon-pulse 0.8s ease-out infinite;
+}
+.kk-beacon[data-pulse='fast'] .kk-beacon-ring-2 {
+  animation-delay: 0.4s;
+}
+.kk-beacon[data-pulse='fast'] .kk-beacon-core {
+  animation: kk-beacon-throb 0.8s ease-in-out infinite;
+}
+@keyframes kk-beacon-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.32);
+    opacity: 0;
+  }
+}
+@keyframes kk-beacon-throb {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.25) saturate(1.15);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kk-beacon .kk-beacon-ring,
+  .kk-beacon .kk-beacon-core {
+    animation: none !important;
+  }
+  .kk-beacon[data-pulse='slow'] .kk-beacon-ring:not(.kk-beacon-ring-2),
+  .kk-beacon[data-pulse='fast'] .kk-beacon-ring:not(.kk-beacon-ring-2) {
+    opacity: 1;
+    inset: -10px;
+  }
+}
+
+/* Landscape: the panel sits bottom-right, the controls column on the left. */
+@media (orientation: landscape) {
+  .kk-drive .kk-bottom > .kk-panel {
+    flex: 1;
+    min-width: 0;
+  }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  .kk-panel {
+    gap: 4px;
+    padding: 8px 10px;
+  }
+  .kk-beacon-line {
+    font-size: 16px;
+  }
+}
+
+/* My own arrow always above other vehicles' dots. */
+.kk-drive-map .kk-me {
+  z-index: 3;
+}
+.kk-drive-map .kk-veh {
+  z-index: 1;
+}
+.kk-drive-map .kk-veh.kk-tail {
+  z-index: 2;
+}
+
+/* The queue tail on the map takes the beacon's colour: amber while still far, red to act. */
+.kk-veh.kk-tail[data-level='ADVISORY'] {
+  --c1: #ffe2a8;
+  --c2: #f59e0b;
+  --c3: #9a5a00;
+}
+.kk-veh.kk-tail[data-level='ADVISORY'] .kk-veh-label {
+  color: #1a1100;
+}

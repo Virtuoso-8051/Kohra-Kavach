@@ -13,7 +13,8 @@
     "format:check": "prettier --check src test scripts index.html vite.config.ts vitest.config.ts ../../tests/e2e/playwright",
     "e2e": "playwright test -c ../../tests/e2e/playwright/playwright.config.ts",
     "icons": "node scripts/rasterize-icons.mjs",
-    "film": "node scripts/render-film.mjs"
+    "film": "node scripts/render-film.mjs",
+    "film:audio": "tsx scripts/build-film-audio.ts"
   },
   "dependencies": {
     "@aws-crypto/sha256-js": "^6.0.1",

@@ -170,7 +170,7 @@ const LABEL_SPECS: readonly LabelSpec[] = [
   },
   { id: 'same', title: 'same', win: FX.labelSame, side: 'right', tone: 'amber' },
   { id: 'other', title: 'other', win: FX.labelOther, side: 'left', tone: 'ink' },
-  { id: 'gap', title: 'gap', win: [36.3, 36.8, 37.8, 38.0], side: 'top', tone: 'green' },
+  { id: 'gap', title: 'gap', win: FX.labelGap, side: 'right', tone: 'green' },
 ];
 
 export function FilmFx({ frame, lang }: { frame: Frame; lang: Lang }) {
@@ -402,7 +402,7 @@ export function FilmFx({ frame, lang }: { frame: Frame; lang: Lang }) {
       const to = phonePos[i]!;
       const start = FX.downlinks[0] + fanDelay(rankOf.get(i) ?? 0);
       // The blue car's beam stays for its close-up.
-      const hold = i === HERO ? Math.max(pDown, presence([0, 0, 34.6, 35.2], t)) : pDown;
+      const hold = i === HERO ? Math.max(pDown, presence(FX.heroLink, t)) : pDown;
       b.a.copy(NODE);
       b.b.copy(to);
       b.c.set(
@@ -483,7 +483,7 @@ export function FilmFx({ frame, lang }: { frame: Frame; lang: Lang }) {
     A.lambda?.position.set(LAMBDA.x + 4, LAMBDA.y, LAMBDA.z);
     A.same?.position.set(10, 1.5, -215);
     A.other?.position.set(-23, 1.5, -120);
-    A.gap?.position.set(0, 3.2, -9.5);
+    A.gap?.position.set(7.5, 2, -26);
     for (const spec of LABEL_SPECS) {
       const el = labelEls.current[spec.id];
       if (!el) continue;
