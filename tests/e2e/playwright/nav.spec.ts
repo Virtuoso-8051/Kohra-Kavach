@@ -154,6 +154,16 @@ test('Where to: search, route on the map, next turn, Kavach on/off the mapped ro
   expect(seen.routes).toBe(1);
   await shot(page, 'v3-drive-nav-route');
 
+  // With a route chosen the idle card shrinks to one bar so the route stays visible; details on demand.
+  const card = page.getByTestId('hazard-card');
+  await expect(card).toHaveAttribute('data-compact', 'true');
+  expect((await card.boundingBox())!.height).toBeLessThan(70);
+  await shot(page, 'v4-drive-route');
+  await page.getByTestId('idle-toggle').click();
+  await expect(card).toHaveAttribute('data-compact', 'open');
+  await expect(page.getByTestId('road-chip')).toBeVisible();
+  await shot(page, 'v4-drive-route-open');
+
   // Start: the road stays Automatic; navigation and Kohra Kavach run together.
   await expect(page.getByTestId('road-chip')).toHaveAttribute('data-choice', 'auto');
   await page.getByTestId('drive-start').click();
@@ -193,6 +203,7 @@ test('Where to: search, route on the map, next turn, Kavach on/off the mapped ro
   await page.getByTestId('nav-clear').click();
   await expect(page.getByTestId('where-to-input')).toBeVisible();
   await expect(page.getByTestId('map-destination')).toHaveCount(0);
+  await expect(card).not.toHaveAttribute('data-compact', /.+/);
 });
 
 test('test mode is visible with ?dev=1 on the idle screen and in the top bar during a session', async ({

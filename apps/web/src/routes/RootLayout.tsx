@@ -36,7 +36,7 @@ export function RootLayout() {
         Skip to content
       </a>
       <Preloader />
-      {marketing && <AmbientBackground />}
+      {marketing && <AmbientBackground valley={pathname === '/'} />}
       {!immersive && <Header />}
       <Outlet />
       {!immersive && <Footer />}

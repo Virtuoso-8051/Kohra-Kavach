@@ -1,4 +1,8 @@
 import { expect, test } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+const shotDir = process.env.KK_SHOT_DIR;
 
 test.describe('landing page', () => {
   test('shows the headline, the 3D scene and a single Try Drive mode button', async ({ page }) => {
@@ -178,5 +182,52 @@ test.describe('landing page', () => {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow).toBeLessThanOrEqual(0);
+  });
+
+  test('3D valley background rides the scroll, keeps text readable and has chips', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    const canvas = page.getByTestId('valley-bg').locator('canvas');
+    await expect(canvas).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
+    await expect(page.getByTestId('valley-bg')).toHaveAttribute('data-lite', 'false');
+    const u0 = Number(await canvas.getAttribute('data-u'));
+    await expect(page.getByTestId('preloader'))
+      .toHaveCount(0, { timeout: 20_000 })
+      .catch(() => {});
+    if (shotDir) {
+      mkdirSync(shotDir, { recursive: true });
+      await page.waitForTimeout(6000);
+      await page.screenshot({ path: join(shotDir, 'v4-landing-hero.png') });
+    }
+    const h = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+    await page.evaluate((y) => window.scrollTo(0, y), h * 0.62);
+    await expect
+      .poll(async () => Number(await canvas.getAttribute('data-u')), { timeout: 10_000 })
+      .toBeGreaterThan(u0 + 0.2);
+    await expect(page.getByTestId('valley-chip').first()).toBeAttached();
+    if (shotDir) {
+      await page.waitForTimeout(2500);
+      await page.screenshot({ path: join(shotDir, 'v4-landing-mid-scroll.png') });
+    }
+    // Exactly one story canvas besides the background one.
+    await expect(page.getByRole('img', { name: /3D simulation: cars cruise in fog/ })).toHaveCount(
+      1,
+    );
+  });
+
+  test('3D valley: reduced motion draws a still frame; phones get the light version', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/');
+    const canvas = page.getByTestId('valley-bg').locator('canvas');
+    await expect(canvas).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
+    await expect(page.getByTestId('valley-bg')).toHaveAttribute('data-still', 'true');
+    await page.evaluate(() => window.scrollTo(0, 2000));
+    await page.waitForTimeout(600);
+    expect(Number(await canvas.getAttribute('data-u'))).toBeLessThan(0.2);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId('valley-bg')).toHaveAttribute('data-lite', 'true');
   });
 });

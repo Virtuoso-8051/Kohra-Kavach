@@ -359,28 +359,47 @@ test.describe('fog lab', () => {
     expect(await num(page, 'without-collisions')).toBeGreaterThan(0);
   });
 
-  test('Play the story: cinema layout, captions in order, then the result', async ({ page }) => {
+  test('Play the story: one 3D film, captions in order, comparison and AWS closing card', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
     await ready(page);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
     await page.getByTestId('play-story').click();
     await expect(page.getByTestId('lab-page')).toHaveAttribute('data-story', 'playing');
     await expect(page.getByTestId('cinema')).toBeVisible();
+    await expect(page.getByTestId('story-film')).toBeVisible();
+    await expect(page.getByTestId('story-film').locator('canvas')).toHaveCount(1);
+    await expect(page.getByTestId('story-film')).toContainText('SIMULATED');
     await expect(page.getByTestId('story-caption')).toHaveAttribute('data-caption', 'fog');
     await expect(page.getByTestId('story-caption')).toContainText('Dense fog');
-    await expect(page.getByTestId('story-caption')).toHaveAttribute('data-caption', 'truck', {
-      timeout: 15_000,
-    });
-    await expect(page.getByTestId('story-caption')).toHaveAttribute('data-caption', 'impact', {
-      timeout: 15_000,
-    });
+    for (const id of ['truck', 'v2v']) {
+      await expect(page.getByTestId('story-caption')).toHaveAttribute('data-caption', id, {
+        timeout: 20_000,
+      });
+    }
     if (shotDir) {
       mkdirSync(shotDir, { recursive: true });
       await page.setViewportSize({ width: 1920, height: 1080 });
-      await expect(page.getByTestId('story-caption')).toHaveAttribute('data-caption', 'wave', {
-        timeout: 25_000,
-      });
       await page.waitForTimeout(1500);
-      await page.screenshot({ path: join(shotDir, 'v2-lab-story.png') });
+      await page.screenshot({ path: join(shotDir, 'v4-story-v2v.png') });
     }
+    await expect(page.getByTestId('story-caption')).toHaveAttribute('data-caption', 'aerial', {
+      timeout: 25_000,
+    });
+    await page.waitForTimeout(2500);
+    await expect(page.getByTestId('film-card-you')).toBeVisible();
+    await expect(page.getByTestId('film-card-segment')).toContainText('Visibility');
+    if (shotDir) await page.screenshot({ path: join(shotDir, 'v4-story-aerial.png') });
+    await expect(page.getByTestId('story-caption')).toHaveAttribute('data-caption', 'compare', {
+      timeout: 25_000,
+    });
+    await expect(page.getByTestId('film-compare-with')).toBeVisible();
+    await expect(page.getByTestId('story-result')).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByTestId('story-aws')).toContainText('AWS Monte Carlo');
+    if (shotDir) await page.screenshot({ path: join(shotDir, 'v4-story-result.png') });
+    expect(errors).toEqual([]);
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('lab-page')).toHaveAttribute('data-story', 'off');
     await expect(page.getByTestId('cinema')).toHaveCount(0);
