@@ -1,9 +1,9 @@
 import { mpsToKmh } from '@kk/core/alert';
-import { HelpCircle } from 'lucide-react';
-import { cn } from '../../lib/cn';
+import { HelpCircle, Volume2 } from 'lucide-react';
 import { distanceParts, formatKm } from '../../lib/format';
 import { t, type Lang, type MsgId } from '../../lib/i18n';
 import type { DriveStatus } from './driveStore';
+import { ds } from './strings';
 import type { AlertView } from './types';
 
 const TITLE: Record<AlertView['level'], MsgId> = {
@@ -18,70 +18,48 @@ function barFraction(gapM: number, rangeM: number): number {
   return Math.min(1, Math.max(0, Math.sqrt(Math.max(0, gapM) / rangeM)));
 }
 
+/**
+ * Top banner of the map-first Drive screen: glass while the road is clear, the alert colour with a
+ * huge distance countdown and the spoken alert when there is stopped traffic ahead.
+ */
 export function HazardCard({
   status,
   alert,
   lang,
-  finishedGapM,
-  visibilityM,
-  cruiseKmh,
   onWhy,
+  spoken,
   live,
 }: {
   status: DriveStatus;
   alert: AlertView | null;
   lang: Lang;
-  finishedGapM: number | null;
-  visibilityM: number;
-  cruiseKmh: number;
   onWhy: () => void;
-  /** Idle copy for Live mode: the chosen role and corridor id ('auto' = nearest). */
-  live?: { role: 'LEAD' | 'FOLLOWER'; corridor: string };
+  /** Text of the current spoken alert (shown as a caption). */
+  spoken: string;
+  /** Idle copy: the chosen role and corridor id ('auto' = nearest). */
+  live: { role: 'LEAD' | 'FOLLOWER'; corridor: string };
 }) {
-  if (status === 'idle' || !alert) {
+  if (status !== 'running' || !alert) {
     return (
       <div
-        className="lvl rounded-[6px] border p-5"
+        className="kk-glass kk-banner rounded-[20px] px-5 py-4"
         data-level="NONE"
         data-testid="hazard-card"
         data-state="idle"
       >
-        <p className="text-[clamp(22px,4svh,30px)] font-semibold leading-tight">
+        <p className="text-[clamp(22px,3.6svh,30px)] font-bold leading-tight tracking-tight">
           {t(lang, 'drive.idle.title')}
         </p>
-        <p className="mt-2 text-[clamp(15px,2.6svh,18px)] leading-snug text-d-muted">
-          {live ? t(lang, 'drive.idle.live') : t(lang, 'drive.idle.body')}
+        <p className="mt-1 text-[clamp(15px,2.3svh,18px)] leading-snug text-d-muted">
+          {t(lang, 'drive.idle.live')}
         </p>
-        {live && (
-          <p
-            className="mt-2 text-[clamp(14px,2.3svh,16px)] font-semibold leading-snug"
-            data-testid="idle-live-meta"
-          >
-            {t(lang, 'drive.idle.liveMeta', {
-              role: t(lang, `drive.role.${live.role}` as MsgId),
-              corridor: live.corridor === 'auto' ? t(lang, 'drive.corridor.auto') : live.corridor,
-            })}
-          </p>
-        )}
-      </div>
-    );
-  }
-  if (status === 'finished') {
-    return (
-      <div
-        className="lvl rounded-[6px] border p-5"
-        data-level="NONE"
-        data-testid="hazard-card"
-        data-state="finished"
-      >
-        <p className="text-[clamp(22px,4svh,30px)] font-semibold leading-tight">
-          {t(lang, 'drive.finished.title')}
-        </p>
-        <p className="mt-2 text-[clamp(15px,2.6svh,18px)] leading-snug text-d-muted">
-          {t(lang, 'drive.finished.body', {
-            gap: Math.round(finishedGapM ?? 0),
-            vis: Math.round(visibilityM),
-            kmh: Math.round(cruiseKmh),
+        <p
+          className="mt-1.5 text-[clamp(14px,2.1svh,16px)] font-semibold leading-snug"
+          data-testid="idle-live-meta"
+        >
+          {t(lang, 'drive.idle.liveMeta', {
+            role: t(lang, `drive.role.${live.role}` as MsgId),
+            corridor: live.corridor === 'auto' ? t(lang, 'drive.corridor.auto') : live.corridor,
           })}
         </p>
       </div>
@@ -93,92 +71,107 @@ export function HazardCard({
   const dist = ahead ? distanceParts(gapM) : null;
   const queueKmh = hazard ? Math.max(0, -mpsToKmh(hazard.tailSpeedMps)) : 0;
   const marks = alert.params.countdownMarksM;
-  const showCountdown =
-    ahead && (level === 'WARNING' || level === 'CRITICAL' || level === 'ADVISORY');
   const reach = Number.isFinite(alert.timeToTailS) ? Math.round(alert.timeToTailS) : null;
+
+  if (!ahead || !dist) {
+    return (
+      <div
+        className="kk-glass kk-banner flex items-center gap-3 rounded-[20px] px-5 py-3.5"
+        data-level={level}
+        data-testid="hazard-card"
+        data-state="running"
+      >
+        <span
+          aria-hidden
+          className="size-3.5 shrink-0 rounded-full bg-d-safe shadow-[0_0_0_4px_rgb(22_163_74/0.2)]"
+        />
+        <div className="min-w-0">
+          <p
+            className="text-[clamp(19px,2.9svh,24px)] font-bold leading-tight"
+            data-testid="hazard-title"
+            data-hazard-level={level}
+          >
+            {t(lang, TITLE[level])}
+          </p>
+          <p className="text-[clamp(14px,2svh,16px)] leading-snug text-d-muted">
+            {t(lang, 'drive.none.body', { km: formatKm(alert.params.advisoryRangeM) })}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
-      className="lvl relative rounded-[6px] border p-4"
+      className="kk-glass kk-banner relative rounded-[20px] px-4 pb-3 pt-3"
       data-level={level}
       data-testid="hazard-card"
       data-state="running"
     >
-      <p
-        className="text-[clamp(20px,3.1svh,28px)] font-semibold leading-tight landscape:pr-14"
-        data-testid="hazard-title"
-        data-hazard-level={level}
-      >
-        {t(lang, TITLE[level])}
-      </p>
-
-      {ahead && dist ? (
-        <>
-          <p className="mt-2 flex items-baseline gap-2 leading-none" data-testid="hazard-distance">
-            <span className="tabular text-[clamp(56px,9svh,104px)] font-semibold tracking-tight">
-              {dist.value}
-            </span>
-            <span className="text-[clamp(20px,3.4svh,30px)] font-medium">
-              {dist.unit === 'km' ? t(lang, 'drive.km') : t(lang, 'drive.m')}
-            </span>
-            <span className="text-[clamp(16px,2.6svh,22px)] opacity-80">
-              {t(lang, 'drive.ahead')}
-            </span>
-          </p>
-          {showCountdown && (
-            <div className="relative mt-4 h-4" aria-hidden>
-              <div className="absolute inset-0 rounded-full bg-current opacity-20" />
-              <div
-                className="absolute inset-y-0 left-0 rounded-full bg-current transition-[width] duration-150 ease-linear"
-                style={{ width: `${barFraction(gapM, alert.params.advisoryRangeM) * 100}%` }}
-              />
-              {marks.map((m) => (
-                <span
-                  key={m}
-                  className="absolute inset-y-[-3px] w-0.5 bg-current opacity-70"
-                  style={{ left: `${barFraction(m, alert.params.advisoryRangeM) * 100}%` }}
-                />
-              ))}
-            </div>
-          )}
-          <ul className="mt-2.5 space-y-0.5 text-[clamp(15px,2.1svh,19px)] font-medium leading-snug">
-            <li data-testid="queue-line">
-              {queueKmh > 0.5
-                ? t(lang, 'drive.queueMoving', { kmh: Math.round(queueKmh) })
-                : t(lang, 'drive.queueStill')}
-            </li>
-            <li>
-              {[
-                hazard ? t(lang, 'drive.vehicles', { n: hazard.vehicles }) : null,
-                reach !== null && level !== 'ADVISORY'
-                  ? t(lang, 'drive.reachShort', { s: reach })
-                  : null,
-                hazard?.status === 'CLEARING' ? t(lang, 'drive.clearing') : null,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </li>
-          </ul>
-        </>
-      ) : (
-        <p className="mt-2 text-[clamp(15px,2.6svh,18px)] leading-snug text-d-muted">
-          {t(lang, 'drive.none.body', { km: formatKm(alert.params.advisoryRangeM) })}
-        </p>
-      )}
-
-      {hazard && (
+      <div className="flex items-center gap-2">
+        <span className="rounded-full bg-current/15 px-2.5 py-0.5 text-[13px] font-bold uppercase tracking-wider">
+          {t(lang, `level.${level}` as MsgId)}
+        </span>
+        <span className="flex-1" />
         <button
           type="button"
           onClick={onWhy}
           data-testid="why-button"
-          className={cn(
-            'mt-2.5 inline-flex min-h-11 items-center gap-2 rounded-[4px] border border-current px-3.5 text-[15px] font-semibold landscape:absolute landscape:right-3 landscape:top-3 landscape:mt-0 landscape:size-11 landscape:justify-center landscape:px-0',
-          )}
+          aria-label={t(lang, 'drive.why')}
+          title={t(lang, 'drive.why')}
+          className="inline-flex size-11 shrink-0 items-center justify-center rounded-full border-2 border-current/50 bg-white/15"
         >
-          <HelpCircle className="size-5" aria-hidden />
-          <span className="landscape:sr-only">{t(lang, 'drive.why')}</span>
+          <HelpCircle className="size-6" aria-hidden />
         </button>
-      )}
+      </div>
+      <p className="-mt-1 flex items-baseline gap-2 leading-none" data-testid="hazard-distance">
+        <span className="tabular text-[clamp(58px,9svh,108px)] font-extrabold tracking-tight">
+          {dist.value}
+        </span>
+        <span className="text-[clamp(22px,3.2svh,32px)] font-semibold">
+          {dist.unit === 'km' ? t(lang, 'drive.km') : t(lang, 'drive.m')}
+        </span>
+        <span className="text-[clamp(16px,2.4svh,22px)] opacity-85">{t(lang, 'drive.ahead')}</span>
+      </p>
+      <div className="relative mt-2 h-2.5" aria-hidden>
+        <div className="absolute inset-0 rounded-full bg-current opacity-20" />
+        <div
+          className="absolute inset-y-0 left-0 rounded-full bg-current transition-[width] duration-150 ease-linear"
+          style={{ width: `${barFraction(gapM, alert.params.advisoryRangeM) * 100}%` }}
+        />
+        {marks.map((m) => (
+          <span
+            key={m}
+            className="absolute inset-y-[-3px] w-0.5 bg-current opacity-70"
+            style={{ left: `${barFraction(m, alert.params.advisoryRangeM) * 100}%` }}
+          />
+        ))}
+      </div>
+      <p
+        className="mt-2 flex items-start gap-2 text-[clamp(18px,2.7svh,24px)] font-bold leading-tight"
+        data-testid="spoken-alert"
+        title={spoken || undefined}
+      >
+        <Volume2 className="mt-0.5 size-5 shrink-0" aria-label={ds(lang, 'spoken')} />
+        <span data-testid="hazard-title" data-hazard-level={level}>
+          {t(lang, TITLE[level])}
+        </span>
+      </p>
+      <p className="mt-0.5 text-[clamp(13px,1.9svh,16px)] font-medium leading-snug opacity-90">
+        <span data-testid="queue-line">
+          {queueKmh > 0.5
+            ? t(lang, 'drive.queueMoving', { kmh: Math.round(queueKmh) })
+            : t(lang, 'drive.queueStill')}
+        </span>
+        {[
+          hazard ? t(lang, 'drive.vehicles', { n: hazard.vehicles }) : null,
+          reach !== null && level !== 'ADVISORY' ? t(lang, 'drive.reachShort', { s: reach }) : null,
+          hazard?.status === 'CLEARING' ? t(lang, 'drive.clearing') : null,
+        ]
+          .filter(Boolean)
+          .map((x) => ` · ${x}`)
+          .join('')}
+      </p>
     </div>
   );
 }

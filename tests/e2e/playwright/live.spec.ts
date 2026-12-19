@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 /**
@@ -71,7 +72,6 @@ test('live mode on test-highway-b: pre-flight, telemetry, sync, recording export
   test.setTimeout(90_000);
   const seen = await mockBackend(page);
   await page.goto('/drive?transport=loopback');
-  await page.getByTestId('source-live').click();
   await page.getByTestId('drive-start').click();
 
   const sheet = page.getByTestId('live-sheet');
@@ -145,4 +145,192 @@ test('diag shows the pre-flight check and the recordings list', async ({ page })
   await expect(pre.locator('[data-check="gps"]')).toHaveAttribute('data-state', 'ok');
   await expect(pre.locator('[data-check="storage"]')).toBeAttached();
   await expect(page.getByTestId('recordings-panel')).toBeVisible();
+});
+
+/** Review screenshots only when KK_SHOT_DIR is set (see screenshots.spec.ts). */
+const SHOT_DIR = process.env.KK_SHOT_DIR;
+async function shot(page: Page, name: string): Promise<void> {
+  if (!SHOT_DIR) return;
+  mkdirSync(SHOT_DIR, { recursive: true });
+  await page.screenshot({ path: join(SHOT_DIR, `${name}.png`) });
+}
+
+type Loopback = { publish: (topic: string, payload: unknown, retain?: boolean) => void };
+
+/**
+ * Other phones on the same carriageway, published into the in-page loopback broker (validated
+ * against the core schemas on delivery): a stopped lead (telemetry + a STOPPED hazard report), a
+ * moving vehicle ahead and one behind.
+ */
+async function publishOthers(
+  page: Page,
+  myChainageM: number,
+  leadChainageM: number,
+  report: boolean,
+) {
+  await page.evaluate(
+    ({ me, lead, report }) => {
+      const lb = (window as unknown as { __kkLoopback: Loopback }).__kkLoopback;
+      const now = Date.now();
+      const tel = (sid: string, chainageM: number, speedMps: number) => {
+        const band = Math.floor(chainageM / 2000);
+        lb.publish(`kk/v1/tel/test-highway-b/sb/${band}`, {
+          v: 1,
+          type: 'tel',
+          sid,
+          src: 'phone',
+          corridor: 'test-highway-b',
+          cw: 'sb',
+          band,
+          chainageM,
+          lat: 25.57,
+          lon: 85.126,
+          speedMps,
+          accelMps2: 0,
+          headingDeg: 195,
+          matchConf: 0.9,
+          fogMode: true,
+          demo: true,
+          tMs: now,
+        });
+      };
+      tel('s-e2e-lead-01', lead, 0);
+      tel('s-e2e-ahead-1', Math.max(me + 40, lead - 140), 6);
+      tel('s-e2e-behind1', Math.max(0, me - 90), 9);
+      if (report) {
+        const band = Math.floor(lead / 2000);
+        lb.publish(`kk/v1/rep/test-highway-b/sb/${band}`, {
+          v: 1,
+          type: 'rep',
+          eventId: '7e1c0000-0000-4000-8000-00000000e2e1',
+          sid: 's-e2e-lead-01',
+          src: 'phone',
+          kind: 'STOPPED',
+          corridor: 'test-highway-b',
+          cw: 'sb',
+          band,
+          chainageM: lead,
+          lat: 25.57,
+          lon: 85.126,
+          speedBeforeMps: 8,
+          peakDecelMps2: 3.2,
+          matchConf: 0.95,
+          eventConf: 0.9,
+          fogMode: true,
+          demo: true,
+          tDetectMs: now,
+          seq: 0,
+        });
+      }
+    },
+    { me: myChainageM, lead: leadChainageM, report },
+  );
+}
+
+test('live map: my vehicle, other Kohra Kavach vehicles from telemetry and the alert banner', async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(90_000);
+  await mockBackend(page);
+  // basemap: the real (config) map style when reachable; the map falls back to a blank style.
+  await page.goto('/drive?transport=loopback&basemap=1');
+  await page.getByTestId('drive-start').click();
+  await expect(page.getByTestId('live-sheet').locator('[data-check="gps"]')).toHaveAttribute(
+    'data-state',
+    'ok',
+  );
+  await page.getByTestId('mode-FIELD').locator('..').click();
+  await page.getByTestId('role-FOLLOWER').locator('..').click();
+  await expect(page.getByTestId('live-start')).toBeEnabled();
+  await page.getByTestId('live-start').click();
+  await expect(page.getByTestId('drive-stop')).toBeVisible();
+
+  // Dense fog on the first bands (retained, like the backend's fog topic).
+  await page.evaluate(() => {
+    const lb = (window as unknown as { __kkLoopback: Loopback }).__kkLoopback;
+    lb.publish(
+      'kk/v1/fog/test-highway-b',
+      {
+        v: 1,
+        type: 'fog',
+        corridor: 'test-highway-b',
+        tMs: Date.now(),
+        bands: [0, 1, 2].map((band) => ({
+          cw: 'sb',
+          band,
+          visibilityM: 120,
+          uncertaintyM: 40,
+          category: 'DENSE',
+          confidence: 0.8,
+          sources: ['METAR'],
+        })),
+        stations: [],
+      },
+      true,
+    );
+  });
+  await drive(context, page, 4, 8);
+  const strip = page.getByTestId('live-strip');
+  await expect(strip).toHaveAttribute('data-matched', 'yes');
+  await expect(strip).toHaveAttribute('data-cw', 'sb');
+  const map = page.getByTestId('drive-map');
+  await expect(map).toHaveAttribute('data-ready', 'yes');
+  await expect(map).toHaveAttribute('data-follow', 'yes');
+  await expect(page.getByTestId('map-me')).toBeVisible();
+
+  // Other phones appear as dots; the stopped lead reports a hazard 330 m ahead.
+  const me0 = Number(await strip.getAttribute('data-chainage'));
+  const lead = me0 + 330;
+  await publishOthers(page, me0, lead, true);
+  const card = page.getByTestId('hazard-card');
+  for (let i = 0; i < 10; i++) {
+    const me = Number(await strip.getAttribute('data-chainage'));
+    await publishOthers(page, me, lead, false);
+    const f = Math.min(1, ((4 + i) * 8) / 1370);
+    await context.setGeolocation({
+      latitude: A.lat + (B.lat - A.lat) * f,
+      longitude: A.lon + (B.lon - A.lon) * f,
+      accuracy: 5,
+    });
+    await page.waitForTimeout(1000);
+    if (i >= 2 && (await card.getAttribute('data-level')) === 'WARNING') break;
+  }
+  await expect(map).toHaveAttribute('data-vehicles', '3');
+  await expect(page.locator('[data-testid="map-vehicle"][data-kind="stopped"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="map-vehicle"][data-kind="ahead"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="map-vehicle"][data-kind="behind"]')).toHaveCount(1);
+  await expect(page.getByTestId('map-tail')).toBeVisible();
+  await expect(page.getByTestId('map-tail')).toContainText('Stopped traffic');
+  await expect(card).toHaveAttribute('data-state', 'running');
+  await expect(card).not.toHaveAttribute('data-level', 'NONE');
+  await expect(page.getByTestId('hazard-distance')).toBeVisible();
+  await expect(page.getByTestId('spoken-alert')).toContainText('stopped traffic');
+  await expect(strip).toHaveAttribute('data-nearby', '3');
+  await expect(page.getByTestId('chip-fog')).toContainText('120');
+  await expect(page.getByTestId('safe-speed-kmh')).not.toHaveText('–');
+  await shot(page, 'v3-drive-phone-warning');
+
+  // Desktop layout of the same moment.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const me = Number(await strip.getAttribute('data-chainage'));
+  await publishOthers(page, me, lead, false);
+  await page.waitForTimeout(900);
+  await expect(page.getByTestId('drive-stop')).toBeInViewport();
+  await shot(page, 'v3-drive-desktop');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await publishOthers(page, me, lead, false);
+  await page.waitForTimeout(900);
+  await expect(page.getByTestId('drive-stop')).toBeInViewport();
+  await shot(page, 'v3-drive-phone-landscape');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('palette-toggle').click(); // auto -> night
+  await expect(page.getByTestId('drive-root')).toHaveAttribute('data-palette', 'night');
+  await publishOthers(page, Number(await strip.getAttribute('data-chainage')), lead, false);
+  await page.waitForTimeout(900);
+  await shot(page, 'v3-drive-phone-night');
+
+  await page.getByTestId('drive-stop').click();
+  await expect(page.getByTestId('drive-start')).toBeVisible();
+  await expect(page.locator('[data-testid="map-vehicle"]')).toHaveCount(0);
 });

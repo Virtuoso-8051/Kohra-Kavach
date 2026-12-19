@@ -1,10 +1,9 @@
 /**
- * Drive-mode session state. The demo feed (today) or the live pipeline (later) emits `frame` and
- * `session` events on the app bus; this store turns them into UI state. Nothing else writes it.
+ * Drive-mode session state. The live pipeline emits `frame` events on the app bus; this store
+ * turns them into UI state. Nothing else writes it. (Drive is always live: the scripted demo feed
+ * has no UI entry since v3.)
  */
 import { create } from 'zustand';
-import { startDemoPlayer, type DemoPlayer } from '../../demo/demoPlayer';
-import { getDemoScenario, type DemoOutcome } from '../../demo/demoFeed';
 import type { RuntimeConfig } from '@kk/core/protocol';
 import { bus } from '../../lib/events/bus';
 import { shutdownLive, startLive, stopLive } from '../../live/session';
@@ -16,52 +15,19 @@ export type DriveStatus = 'idle' | 'running' | 'finished';
 interface DriveStore {
   status: DriveStatus;
   frame: DriveFrame | null;
-  outcome: DemoOutcome | null;
-  /** What produced the running session's frames. */
-  source: 'demo' | 'live';
 }
 
-export const useDriveStore = create<DriveStore>(() => ({
-  status: 'idle',
-  frame: null,
-  outcome: null,
-  source: 'demo',
-}));
+export const useDriveStore = create<DriveStore>(() => ({ status: 'idle', frame: null }));
 
-let player: DemoPlayer | null = null;
 let wired = false;
 
 /** Connects the bus to the store once (idempotent). */
 export function wireDriveStore(): void {
   if (wired) return;
   wired = true;
-  bus.on('frame', (e) => useDriveStore.setState({ frame: e.frame }));
-}
-
-/** Start the scripted demo drive. `speed` multiplies playback (tests and the video use > 1). */
-export function startDemoDrive(speed: number): void {
-  wireDriveStore();
-  player?.stop();
-  useDriveStore.setState({
-    status: 'running',
-    frame: null,
-    outcome: getDemoScenario().outcome,
-    source: 'demo',
+  bus.on('frame', (e) => {
+    if (useDriveStore.getState().status === 'running') useDriveStore.setState({ frame: e.frame });
   });
-  player = startDemoPlayer({
-    bus,
-    speed,
-    onFinish: () => {
-      player = null;
-      useDriveStore.setState({ status: 'finished' });
-    },
-  });
-}
-
-export function stopDemoDrive(): void {
-  player?.stop();
-  player = null;
-  useDriveStore.setState({ status: 'idle', frame: null });
 }
 
 /** Start a live session (sensors, detection, IoT, recorder). Resolves false if it could not start. */
@@ -70,10 +36,8 @@ export async function startLiveDrive(
   config: RuntimeConfig | null,
 ): Promise<boolean> {
   wireDriveStore();
-  player?.stop();
-  player = null;
   const ok = await startLive(settings, config);
-  if (ok) useDriveStore.setState({ status: 'running', frame: null, outcome: null, source: 'live' });
+  if (ok) useDriveStore.setState({ status: 'running', frame: null });
   return ok;
 }
 
@@ -84,7 +48,6 @@ export async function stopLiveDrive(): Promise<void> {
 
 /** Leaving the page ends the session. */
 export function resetDriveStore(): void {
-  stopDemoDrive();
+  useDriveStore.setState({ status: 'idle', frame: null });
   void shutdownLive();
-  useDriveStore.setState({ outcome: null });
 }

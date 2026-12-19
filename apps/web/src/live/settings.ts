@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import type { LiveMode } from './pipeline';
 
 export interface LiveSettings {
+  /** Drive is always live since v3 (the scripted demo has no UI entry); kept for stored settings. */
   source: 'demo' | 'live';
   /** 'auto' = nearest corridor to the first GPS fix (default: test-highway-b). */
   corridor: string;
@@ -15,7 +16,7 @@ export interface LiveSettings {
 
 const KEY = 'kk.live.settings';
 const DEFAULTS: LiveSettings = {
-  source: 'demo',
+  source: 'live',
   corridor: 'auto',
   mode: 'FIELD',
   role: 'FOLLOWER',
@@ -28,7 +29,7 @@ function read(): LiveSettings {
     if (!raw) return DEFAULTS;
     const v = JSON.parse(raw) as Partial<LiveSettings>;
     return {
-      source: v.source === 'live' ? 'live' : 'demo',
+      source: 'live',
       corridor:
         typeof v.corridor === 'string' && /^[a-z0-9-]{1,32}$/.test(v.corridor)
           ? v.corridor

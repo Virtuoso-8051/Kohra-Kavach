@@ -1,36 +1,64 @@
 import { carriagewayOf } from '@kk/core/geo';
+import { MapPin } from 'lucide-react';
 import { formatKm } from '../../lib/format';
 import { t, type Lang } from '../../lib/i18n';
 import { useLiveStore } from '../../live/session';
+import { useTrafficStore } from '../../live/traffic';
+import { ds } from './strings';
 
-/** One glanceable line under the hazard card: where the phone is matched, and what it sent/heard. */
+/** One glanceable pill under the banner: the road and direction I am matched to, and who is near. */
 export function LiveStrip({ lang }: { lang: Lang }) {
   const stats = useLiveStore((s) => s.stats);
   const corridor = useLiveStore((s) => s.corridor);
+  const nearby = useTrafficStore((s) => s.vehicles.length);
   if (!stats || !corridor) return null;
   const pos = stats.position;
   const cw = pos ? carriagewayOf(corridor, pos.cw) : undefined;
   return (
     <div
-      className="mt-2 rounded-[4px] border border-d-border bg-d-surface px-3 py-2 text-[15px] leading-snug"
+      className="kk-glass flex max-w-full items-center gap-2 self-start rounded-full px-3.5 py-2 text-[15px] font-semibold leading-tight"
       data-testid="live-strip"
       data-matched={pos ? 'yes' : 'no'}
+      data-cw={pos?.cw ?? ''}
+      data-chainage={pos ? Math.round(pos.chainageM) : ''}
       data-telemetry={stats.telemetrySent}
       data-reports={stats.reportsSent}
+      data-nearby={nearby}
     >
-      <p className="font-semibold">
+      <MapPin className="size-4 shrink-0 text-d-accent" aria-hidden />
+      <span className="min-w-0 truncate">
         {pos && cw
-          ? `${cw.towards} · km ${formatKm(pos.chainageM)}${pos.manual ? ' (manual)' : ` · ${Math.round(pos.matchConf * 100)}%`}`
+          ? `${cw.towards} · km ${formatKm(pos.chainageM)}${pos.manual ? ' (manual)' : ''}`
           : stats.fixes === 0
             ? t(lang, 'drive.searchingRoad')
             : t(lang, 'drive.offRoad', { road: corridor.name })}
-      </p>
-      <p className="tabular text-[13px] text-d-muted">
-        TEL {stats.telemetrySent} · REP {stats.reportsSent}
-        {stats.reportsQueued ? ` (+${stats.reportsQueued} queued)` : ''} · IN {stats.repsReceived}/
-        {stats.hazBandsReceived} · {stats.detectMode === 'FUSED' ? 'GPS+motion' : 'GPS only'}
-        {stats.lastLatency ? ` · ${stats.lastLatency.path} ${stats.lastLatency.ms} ms` : ''}
-      </p>
+      </span>
+      {nearby > 0 && (
+        <span
+          className="shrink-0 font-medium text-d-muted"
+          aria-label={ds(lang, 'nearbyLong', { n: nearby })}
+        >
+          · {ds(lang, 'nearby', { n: nearby })}
+        </span>
+      )}
     </div>
+  );
+}
+
+/** Field-test counters (what the phone sent and heard), shown in the recordings sheet. */
+export function LiveDiagnostics() {
+  const stats = useLiveStore((s) => s.stats);
+  const bands = useTrafficStore((s) => s.bands);
+  if (!stats) return null;
+  const pos = stats.position;
+  return (
+    <p className="tabular mb-4 text-[13px] text-d-muted" data-testid="live-diagnostics">
+      {pos ? `${pos.cw} · ${Math.round(pos.matchConf * 100)}% match · ` : ''}TEL{' '}
+      {stats.telemetrySent} · REP {stats.reportsSent}
+      {stats.reportsQueued ? ` (+${stats.reportsQueued} queued)` : ''} · IN {stats.repsReceived}/
+      {stats.hazBandsReceived} · {stats.detectMode === 'FUSED' ? 'GPS+motion' : 'GPS only'}
+      {stats.lastLatency ? ` · ${stats.lastLatency.path} ${stats.lastLatency.ms} ms` : ''}
+      {bands.length ? ` · tel bands ${bands.join(',')}` : ''}
+    </p>
   );
 }
