@@ -17,6 +17,9 @@ import { AnimatedNumber } from './AnimatedNumber';
 import { ControlsPanel } from './ControlsPanel';
 import { Playback, type PlaybackRate } from './playback';
 import { PlaybackBar, type PlaybackUi } from './PlaybackBar';
+import { headlineStat, totalRuns, type HeadlineStat } from './chartData';
+import { parseResult } from './mcApi';
+import { hasWebGL } from './webgl';
 import { DEFAULT_SETTINGS, FRAME_DT_S, type LabSettings } from './protocol';
 import type { CameraMode } from './scene/LabCanvas';
 import { SplitScreen } from './SplitScreen';
@@ -26,6 +29,7 @@ import { useLabSim } from './useLabSim';
 const MonteCarloTab = lazy(() =>
   import('./MonteCarloTab').then((m) => ({ default: m.MonteCarloTab })),
 );
+const StoryFilm = lazy(() => import('./film/StoryFilm'));
 const ParamsTab = lazy(() => import('./ParamsTab').then((m) => ({ default: m.ParamsTab })));
 
 type TabId = 'sim' | 'montecarlo' | 'params';
@@ -175,6 +179,34 @@ export function LabPage() {
   }, [settings, sim.status, beginStory]);
 
   const avoided = Math.max(0, cWithout.collisions - cWith.collisions);
+  // End-of-run totals of the same seed, for the film's comparison shot.
+  const finalWithout = useMemo(
+    () =>
+      sim.without
+        ? countersAt(sim.without.collisions, 1e9, sim.without.highEnergyDeltaVMps)
+        : ZERO_COUNTERS,
+    [sim.without],
+  );
+  const finalWith = useMemo(
+    () =>
+      sim.with ? countersAt(sim.with.collisions, 1e9, sim.with.highEnergyDeltaVMps) : ZERO_COUNTERS,
+    [sim.with],
+  );
+  // The real AWS Monte Carlo result shipped with the app, for the closing card.
+  const [aws, setAws] = useState<{ stat: HeadlineStat; runs: number } | null>(null);
+  useEffect(() => {
+    if (!cinema || aws) return;
+    let live = true;
+    void import('./data/aws-monte-carlo.json').then((m) => {
+      const doc = parseResult(m.default);
+      const stat = doc ? headlineStat(doc.aggregate) : null;
+      if (live && doc && stat)
+        setAws({ stat, runs: doc.totalRuns ?? totalRuns(doc.aggregate.configs) });
+    });
+    return () => {
+      live = false;
+    };
+  }, [cinema, aws]);
   const caption = story ? captionAt(ui.timeS) : null;
 
   const split = (className?: string) => (
@@ -224,7 +256,7 @@ export function LabPage() {
               </span>
             </Button>
             <span className="text-[13.5px] text-ink-600">
-              A {Math.round(STORY_WALL_S)} s scripted run for recording. Press Esc to leave.
+              A {Math.round(STORY_WALL_S)} s 3D film for recording. Press Esc to leave.
             </span>
           </div>
         </div>
@@ -333,18 +365,7 @@ export function LabPage() {
                 <span aria-hidden className="size-1.5 rounded-[1px] bg-brand-500" />
                 Kohra Kavach · Fog Lab · Yamuna Expressway
               </p>
-              <div
-                className="glass flex items-center gap-4 rounded-[16px] px-5 py-2"
-                data-testid="cinema-avoided"
-              >
-                <span className="label-caps text-ink-600">Crashes avoided</span>
-                <AnimatedNumber
-                  value={avoided}
-                  reduceMotion={reduceMotion}
-                  className="tabular text-[56px] font-semibold leading-none text-safe-strong"
-                />
-                <Badge kind="SIMULATED" />
-              </div>
+              <Badge kind="SIMULATED" />
               <button
                 type="button"
                 data-testid="exit-cinema"
@@ -356,7 +377,31 @@ export function LabPage() {
               </button>
             </div>
             <div className="relative min-h-0 flex-1">
-              {split('absolute inset-0')}
+              {hasWebGL() ? (
+                <Suspense
+                  fallback={
+                    <div className="absolute inset-0 grid place-items-center text-ink-600">
+                      Loading the 3D film
+                    </div>
+                  }
+                >
+                  <StoryFilm
+                    playback={playback}
+                    timeS={ui.timeS}
+                    done={storyDone}
+                    compare={{
+                      withoutCollisions: finalWithout.collisions,
+                      withCollisions: finalWith.collisions,
+                      withoutInvolved: finalWithout.vehiclesInvolved,
+                      withInvolved: finalWith.vehiclesInvolved,
+                    }}
+                  />
+                </Suspense>
+              ) : (
+                <div className="absolute inset-0 grid place-items-center px-6 text-center text-ink-600">
+                  This browser cannot draw the 3D film (WebGL is unavailable).
+                </div>
+              )}
               {caption && (
                 <motion.div
                   key={caption.id}
@@ -377,11 +422,33 @@ export function LabPage() {
                   className="glass-dark absolute left-1/2 top-1/2 flex w-[min(620px,90%)] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-3 rounded-[22px] px-8 py-7 text-center text-white"
                 >
                   <p className="label-caps text-white/75">Same fog. Same seed. Simulated.</p>
-                  <p className="tabular text-[84px] font-semibold leading-none">{avoided}</p>
-                  <p className="text-[22px] font-medium">
-                    crashes avoided. {cWithout.vehiclesInvolved} vehicles involved without Kavach,{' '}
-                    {cWith.vehiclesInvolved} with it.
-                  </p>
+                  <div className="grid w-full grid-cols-2 gap-3 text-center">
+                    <div>
+                      <p className="tabular text-[56px] font-semibold leading-none text-[#ff8a8e]">
+                        {finalWithout.collisions}
+                      </p>
+                      <p className="mt-1 text-[14px] text-white/80">collisions without Kavach</p>
+                    </div>
+                    <div>
+                      <p className="tabular text-[56px] font-semibold leading-none text-[#6ee79a]">
+                        {finalWith.collisions}
+                      </p>
+                      <p className="mt-1 text-[14px] text-white/80">with Kavach</p>
+                    </div>
+                  </div>
+                  {aws && (
+                    <p
+                      data-testid="story-aws"
+                      className="rounded-[12px] bg-white/10 px-4 py-3 text-[15px] leading-snug text-white/90"
+                    >
+                      AWS Monte Carlo, {aws.runs.toLocaleString('en-IN')} simulated runs:{' '}
+                      {aws.stat.visibilityM} m fog, {aws.stat.from.toFixed(1)} collisions per run
+                      without Kavach, {aws.stat.to.toFixed(1)} with full adoption
+                      {aws.stat.relativeChange !== null &&
+                        ` (${Math.round(aws.stat.relativeChange * 100)}%)`}
+                      .
+                    </p>
+                  )}
                   <div className="mt-2 flex gap-3">
                     <Button onClick={beginStory} data-testid="story-replay">
                       Replay the story

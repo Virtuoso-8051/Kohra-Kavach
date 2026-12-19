@@ -1,13 +1,12 @@
 /**
- * "Play the story": a scripted ~40 s run for screen recording at 1080p. It plays simulated time
- * 8 s to 64 s of the default seed at 1.4x: the fog thickens, a truck stops, the left side piles up,
- * the right side is warned and stops. Everything here is a pure function of the playback time.
+ * "Play the story": the scripted ~46 s film for the product's opening clip (see film/StoryFilm.tsx).
+ * Film time equals playback time, 1 s per second. Everything is SIMULATED and a pure function of time.
  */
 import { smoothstep, type CameraPreset } from './scene/camera';
 
-export const STORY_START_S = 8;
-export const STORY_END_S = 64;
-export const STORY_RATE = 1.4;
+export const STORY_START_S = 0;
+export const STORY_END_S = 46;
+export const STORY_RATE = 1;
 /** Wall-clock length of the story. */
 export const STORY_WALL_S = (STORY_END_S - STORY_START_S) / STORY_RATE;
 
@@ -23,34 +22,34 @@ export const STORY_CAPTIONS: readonly Caption[] = [
   {
     id: 'fog',
     fromS: STORY_START_S,
-    toS: 17,
-    title: 'Yamuna Expressway, early morning. Dense fog.',
-    body: 'Visibility 30 m. Same seed, same traffic, same drivers on both sides.',
+    toS: 8,
+    title: 'Early morning on the expressway. Dense fog.',
+    body: 'Visibility under 150 m. A driver sees nothing further than the tail lights ahead.',
   },
   {
     id: 'truck',
-    fromS: 17,
-    toS: 26,
+    fromS: 8,
+    toS: 11.5,
     title: 'Ahead, a truck stops dead in its lane.',
-    body: 'Its hazard lights are on. Nobody behind can see them yet.',
+    body: 'Its hazard lights are on, but nobody behind can see them yet.',
   },
   {
-    id: 'impact',
-    fromS: 26,
-    toS: 40,
-    title: 'Left: the first car sees it too late.',
-    body: 'Right: every Kohra Kavach phone behind it hears "slow down, vehicle stopped ahead".',
+    id: 'v2v',
+    fromS: 11.5,
+    toS: 20,
+    title: 'Kohra Kavach phones warn each other within a second.',
+    body: 'The stopped vehicle alerts the cars behind it: "Brake ahead!". No driver has to see the truck.',
   },
   {
-    id: 'wave',
-    fromS: 40,
-    toS: 54,
-    title: 'Left: the pile-up grows. Right: the warning wave runs upstream.',
-    body: 'Drivers slow down before the fog hides the queue.',
+    id: 'aerial',
+    fromS: 20,
+    toS: 37,
+    title: 'From above: who is at risk, right now.',
+    body: 'Red halo: collision in under 6 s. Amber: 6 to 12 s. Green: more than 12 s.',
   },
   {
-    id: 'result',
-    fromS: 54,
+    id: 'compare',
+    fromS: 37,
     toS: STORY_END_S + 1,
     title: 'Same fog. Same seed. Only one thing changed.',
     body: 'Simulated with the open parameters on the Parameters & Sources tab.',

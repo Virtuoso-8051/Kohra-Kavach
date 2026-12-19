@@ -23,6 +23,8 @@ const S = {
   locating: { en: 'Finding your location…', hi: 'आपकी लोकेशन खोज रहे हैं…' },
   starting: { en: 'Starting…', hi: 'शुरू हो रहा है…' },
   testMode: { en: 'Test mode', hi: 'टेस्ट मोड' },
+  idleMore: { en: 'Show details', hi: 'विवरण दिखाएँ' },
+  idleLess: { en: 'Hide details', hi: 'विवरण छुपाएँ' },
   idleBody: {
     en: 'Kohra Kavach warns you about stopped traffic ahead and watches your distance to the vehicle in front.',
     hi: 'कोहरा कवच आगे रुके ट्रैफ़िक की चेतावनी देता है और आगे वाले वाहन से दूरी पर नज़र रखता है।',

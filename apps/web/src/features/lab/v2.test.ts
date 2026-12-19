@@ -13,6 +13,7 @@ import {
 } from './scene/effects';
 import { chasePose, flyInPose, overheadPose } from './scene/camera';
 import {
+  STORY_CAPTIONS,
   STORY_END_S,
   STORY_START_S,
   STORY_WALL_S,
@@ -90,11 +91,12 @@ describe('camera and story', () => {
     expect(end.py).toBeCloseTo(chase.py, 6);
     expect(overheadPose(2000).topDown).toBe(true);
   });
-  it('story runs about 40 s of wall time with a caption at every moment', () => {
-    expect(STORY_WALL_S).toBeGreaterThan(38);
-    expect(STORY_WALL_S).toBeLessThan(42);
+  it('story runs about 45 s of wall time with a caption at every moment', () => {
+    expect(STORY_WALL_S).toBeGreaterThan(42);
+    expect(STORY_WALL_S).toBeLessThan(50);
     for (let t = STORY_START_S; t <= STORY_END_S; t += 0.5) expect(captionAt(t)).not.toBeNull();
     expect(captionAt(STORY_START_S - 1)).toBeNull();
+    expect(STORY_CAPTIONS.map((c) => c.id)).toEqual(['fog', 'truck', 'v2v', 'aerial', 'compare']);
   });
   it('fog thickens to its physical value by the time the truck stops', () => {
     expect(storyFogFactor(STORY_START_S)).toBeGreaterThan(4);

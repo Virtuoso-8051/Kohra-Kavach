@@ -1,6 +1,6 @@
 import { mpsToKmh } from '@kk/core/alert';
-import { HelpCircle, Volume2 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { ChevronDown, HelpCircle, ShieldCheck, Volume2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { distanceParts, formatKm } from '../../lib/format';
 import { t, type Lang, type MsgId } from '../../lib/i18n';
 import type { DriveStatus } from './driveStore';
@@ -30,6 +30,7 @@ export function HazardCard({
   onWhy,
   spoken,
   idleExtra,
+  compact = false,
 }: {
   status: DriveStatus;
   alert: AlertView | null;
@@ -39,8 +40,49 @@ export function HazardCard({
   spoken: string;
   /** Idle: road choice, Test mode (admin), privacy note and version below the explanation. */
   idleExtra?: ReactNode;
+  /** A route is chosen: shrink the idle card to one bar so the map and the route stay in view. */
+  compact?: boolean;
 }) {
+  const [open, setOpen] = useState(false);
   if (status !== 'running' || !alert) {
+    if (compact) {
+      return (
+        <div
+          className="kk-glass kk-banner rounded-[16px] px-3 py-2"
+          data-level="NONE"
+          data-testid="hazard-card"
+          data-state="idle"
+          data-compact={open ? 'open' : 'true'}
+        >
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="size-5 shrink-0 text-d-safe" aria-hidden />
+            <p className="min-w-0 flex-1 truncate text-[17px] font-bold leading-tight">
+              {t(lang, 'drive.idle.title')}
+            </p>
+            <button
+              type="button"
+              onClick={() => setOpen((o) => !o)}
+              aria-expanded={open}
+              aria-label={ds(lang, open ? 'idleLess' : 'idleMore')}
+              title={ds(lang, open ? 'idleLess' : 'idleMore')}
+              data-testid="idle-toggle"
+              className="inline-flex size-11 shrink-0 items-center justify-center rounded-full"
+            >
+              <ChevronDown
+                className={`size-5 transition-transform ${open ? 'rotate-180' : ''}`}
+                aria-hidden
+              />
+            </button>
+          </div>
+          {open && (
+            <>
+              <p className="mt-1 text-[15px] leading-snug text-d-muted">{ds(lang, 'idleBody')}</p>
+              {idleExtra}
+            </>
+          )}
+        </div>
+      );
+    }
     return (
       <div
         className="kk-glass kk-banner rounded-[20px] px-5 py-4"

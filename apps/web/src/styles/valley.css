@@ -1,0 +1,29 @@
+/* Glass info chips floating in the 3D valley background of the landing page. */
+.valley-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px 7px 11px;
+  border-radius: 999px;
+  white-space: nowrap;
+  background: rgb(255 255 255 / 0.55);
+  border: 1px solid rgb(255 255 255 / 0.85);
+  box-shadow: 0 8px 30px rgb(40 80 140 / 0.18);
+  backdrop-filter: blur(10px);
+  color: #1b222c;
+  font-family: var(--font-sans);
+  font-size: 14px;
+}
+.valley-chip-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 10px currentColor;
+}
+.valley-chip-t {
+  color: #4b5563;
+}
+.valley-chip-v {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}

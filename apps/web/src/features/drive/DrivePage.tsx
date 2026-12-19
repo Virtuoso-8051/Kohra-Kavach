@@ -678,6 +678,7 @@ export function DrivePage() {
             lang={lang}
             onWhy={() => setWhyOpen(true)}
             spoken={level !== 'NONE' ? announce : ''}
+            compact={!running && (navRoute !== null || navDest !== null)}
             idleExtra={
               running ? null : (
                 <div className="mt-2 flex flex-col gap-2">
