@@ -321,6 +321,6 @@ cd infra && npx cdk destroy --all  # tear everything down
 - Fog data: METAR from aviationweather.gov; weather model from Open-Meteo.
 - Sources for the numbers: MoRTH *Road Accidents in India 2022*; news reports of the 16 Dec 2025 Yamuna Expressway pile-up; draft AIS-230; Green (2000), *Transportation Human Factors* 2(3); Newson and Krumm (2009); Treiber, Hennecke and Helbing (2000) for the IDM; the rest in the parameter registry.
 
-**AI disclosure.** Built by Anurag Raj with Claude Code as a coding assistant: Claude wrote most of the code under the author's direction, design decisions and all field testing were the author's.
+**AI disclosure.** Built by Anurag Raj with Claude Code as a coding assistant: Claude helped me to write the code under the my direction, design decisions and all field testing were done by me(a huge thanks to my father and sister who helped me in ground testing).
 
 **Licence:** [MIT](LICENSE) for the code; ODbL for the road data.
