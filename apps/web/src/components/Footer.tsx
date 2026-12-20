@@ -3,6 +3,7 @@ import { Logo } from './Logo';
 import { LinkArrow } from './Button';
 
 export const GITHUB_URL = 'https://github.com/Virtuoso-8051/Kohra-Kavach';
+export const DEMO_VIDEO_URL = 'https://youtu.be/VIDEO_ID_TBD';
 
 const LINKS: ReadonlyArray<{ to: string; label: string }> = [
   { to: '/drive', label: 'Drive mode' },
@@ -42,9 +43,11 @@ export function Footer() {
           <LinkArrow href={GITHUB_URL} external data-testid="footer-github">
             GitHub repository
           </LinkArrow>
-          <p className="mt-4 text-[13px] leading-relaxed text-ink-400">
-            Demo video: coming with the final submission.
-          </p>
+          <div className="mt-3">
+            <LinkArrow href={DEMO_VIDEO_URL} external data-testid="footer-video">
+              Demo video
+            </LinkArrow>
+          </div>
         </div>
       </div>
       <div className="border-t border-ink-400/15">
