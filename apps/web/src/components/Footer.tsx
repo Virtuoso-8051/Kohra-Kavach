@@ -3,7 +3,7 @@ import { Logo } from './Logo';
 import { LinkArrow } from './Button';
 
 export const GITHUB_URL = 'https://github.com/Virtuoso-8051/Kohra-Kavach';
-export const DEMO_VIDEO_URL = 'https://youtu.be/VIDEO_ID_TBD';
+export const DEMO_VIDEO_URL = 'https://youtu.be/kyhX4NqW3UY';
 
 const LINKS: ReadonlyArray<{ to: string; label: string }> = [
   { to: '/drive', label: 'Drive mode' },

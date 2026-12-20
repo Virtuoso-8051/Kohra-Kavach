@@ -4,7 +4,7 @@
 
 **Live app (no sign-in):** https://main.d25ilx3ub7036y.amplifyapp.com
 **Repository:** https://github.com/Virtuoso-8051/Kohra-Kavach
-**Demo video:** https://youtu.be/VIDEO_ID_TBD
+**Demo video:** https://youtu.be/kyhX4NqW3UY
 
 ## The 90-second tour
 
@@ -70,7 +70,7 @@ Infrastructure tests: `npm test -w @kk/infra` (CDK assertions; cdk-nag runs on s
 
 ### 5. Demo video
 
-https://youtu.be/VIDEO_ID_TBD (3 minutes or less, public, no sign-in). It opens with the fog pile-up, shows footage of the real road test, the Control Room and the incident emails, and then the AWS architecture.
+https://youtu.be/kyhX4NqW3UY (3 minutes or less, public, no sign-in). It opens with the fog pile-up, shows footage of the real road test, the Control Room and the incident emails, and then the AWS architecture.
 
 ## Where to look if you only have a minute
 

@@ -6,7 +6,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](#run-it-yourself)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**[Live demo](https://main.d25ilx3ub7036y.amplifyapp.com)** (no sign-in) · **[Demo video](https://youtu.be/VIDEO_ID_TBD)** · **[Judging guide (90 seconds)](docs/judging-guide.md)**
+**[Live demo](https://main.d25ilx3ub7036y.amplifyapp.com)** (no sign-in) · **[Demo video](https://youtu.be/kyhX4NqW3UY)** · **[Judging guide (90 seconds)](docs/judging-guide.md)**
 
 Built for the WeMakeDevs **Winter Hacks** hackathon (17 to 20 December 2026).
 
