@@ -71,16 +71,22 @@ interface ConfigStore {
 
 let inflight: Promise<ConfigResult> | null = null;
 
-/** App-wide config store: loads once, shared by every page. */
+/**
+ * App-wide config store: loads once, shared by every page. A failed fetch (no network at that
+ * moment, a 5xx) is not remembered: the next load() tries again, so one bad moment at start-up does
+ * not leave the whole session without a connection.
+ */
 export const useConfigStore = create<ConfigStore>((set) => ({
   state: { status: 'idle' },
   load: () => {
     if (!inflight) {
       set({ state: { status: 'loading' } });
-      inflight = loadRuntimeConfig().then((result) => {
+      const attempt = loadRuntimeConfig().then((result) => {
         set({ state: result });
+        if (result.status === 'error' && inflight === attempt) inflight = null;
         return result;
       });
+      inflight = attempt;
     }
     return inflight;
   },

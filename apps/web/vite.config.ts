@@ -134,6 +134,8 @@ function corridorsPlugin(): Plugin {
 const MIST_50 = '#F7F7F5';
 
 export default defineConfig({
+  // Build time of this bundle, shown in Drive (src/lib/bundle.ts): tells which code a phone runs.
+  define: { __KK_BUNDLE__: JSON.stringify(new Date().toISOString()) },
   plugins: [
     react(),
     tailwindcss(),

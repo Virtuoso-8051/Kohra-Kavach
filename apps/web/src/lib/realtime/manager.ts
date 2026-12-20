@@ -67,8 +67,15 @@ const CONNECT_TIMEOUT_MS = 15_000;
 const MAX_FILTERS_PER_SUBSCRIBE = 8;
 /** MQTT 5 reason code 0x8E "Session taken over": another connection used our client id. */
 const REASON_SESSION_TAKEN_OVER = 0x8e;
-/** SUBACK return code for a refused subscription. */
+/** SUBACK reason codes from this value up are refusals (MQTT 5: 128 unspecified, 135, 151 quota...). */
 const SUBACK_FAILURE = 128;
+/**
+ * A refused or failed SUBSCRIBE is sent again (AWS IoT Core throttles subscribe requests; CloudWatch
+ * showed one Subscribe.Throttle on 19 Dec). Without the retry the phone would stay "connected" but
+ * deaf on that topic (no reports or hazards for that band) until its band or road changed.
+ */
+export const SUBSCRIBE_RETRIES = 3;
+export const SUBSCRIBE_RETRY_MS = 1_500;
 /**
  * Silence that marks a stalled connection, while we published within STALL_TX_RECENT_MS. A Drive
  * session receives its own 1 Hz telemetry echo, so 8 s of nothing means the link is gone (MEASURED,
@@ -383,18 +390,37 @@ export class RealtimeManager {
     }));
   }
 
-  private wireSubscribe(filters: string[]): void {
+  private wireSubscribe(filters: string[], attempt = 0): void {
     const client = this.client;
     if (!client) return;
     for (let i = 0; i < filters.length; i += MAX_FILTERS_PER_SUBSCRIBE) {
       const chunk = filters.slice(i, i + MAX_FILTERS_PER_SUBSCRIBE);
       client.subscribe(chunk, { qos: 1 }, (err, granted) => {
-        const refused = (granted ?? []).filter((g) => g.qos === SUBACK_FAILURE).map((g) => g.topic);
-        if (err || refused.length > 0) {
-          useRealtimeStore.setState({
-            lastError: err ? err.message : `Subscription refused: ${refused.join(', ')}`,
+        const refused = (granted ?? [])
+          .filter((g) => (g.qos as number) >= SUBACK_FAILURE)
+          .map((g) => g.topic);
+        if (!err && refused.length === 0) return;
+        const text = err ? err.message : `Subscription refused: ${refused.join(', ')}`;
+        useRealtimeStore.setState({ lastError: text });
+        // Connection gone: every filter is subscribed again by the next 'connect'.
+        if (this.client !== client || !client.connected) return;
+        if (attempt >= SUBSCRIBE_RETRIES) {
+          this.events.emit({
+            type: 'note',
+            tMs: Date.now(),
+            text: `mqtt subscribe failed ${attempt + 1} times, giving up: ${text}`.slice(0, 500),
           });
+          return;
         }
+        setTimeout(
+          () => {
+            if (this.client !== client || !client.connected) return;
+            // Only what is still wanted (the band may have changed meanwhile).
+            const again = (refused.length > 0 ? refused : chunk).filter((f) => this.hasFilter(f));
+            if (again.length > 0) this.wireSubscribe(again, attempt + 1);
+          },
+          SUBSCRIBE_RETRY_MS * (attempt + 1),
+        );
       });
     }
   }

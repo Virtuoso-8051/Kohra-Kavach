@@ -1,5 +1,6 @@
 import { Play, TriangleAlert } from 'lucide-react';
 import { useEffect } from 'react';
+import { bundleLabel } from '../../lib/bundle';
 import { cn } from '../../lib/cn';
 import type { WakeLockState } from '../../lib/hooks';
 import { t, type Lang } from '../../lib/i18n';
@@ -179,6 +180,9 @@ export function LiveSheet({
         Pre-flight check
       </h3>
       <PreflightList rows={rows} />
+      <p data-testid="app-build" className="mt-3 text-[13px] text-d-muted">
+        App build {bundleLabel()} (the code running on this phone)
+      </p>
       {onHide && (
         <button
           type="button"

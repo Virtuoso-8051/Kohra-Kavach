@@ -34,6 +34,7 @@ import {
   WALKING_TEST_GEO_OVERRIDES,
   carriagewayOf,
   geoParams,
+  haversineM,
   lastBand,
   projectToPolyline,
   type MatchResult,
@@ -93,11 +94,18 @@ export const LIVE_TUNING = {
   /** CONFIRM latency is measured only for updates this fresh (a retained snapshot is not a latency). */
   confirmLatencyMaxMs: 30_000,
   /**
-   * A hazard within this distance of one of my own reports (or created by one) is a queue I am
-   * part of: never alert on it (field walk 18 Dec: the lead was warned about its own stop).
+   * A hazard within this distance of my own stop is a queue I am part of: never alert on it (field
+   * walk 18 Dec: the lead was warned about its own stop). Only while I am still there: a stop is
+   * forgotten once I have driven on (more than ownSpotM away at ownLeftSpeedMps or faster, the
+   * fusion's memberLeaveRadiusM / memberMovingSpeedMps), and a hazard that merely lists me as a
+   * reporter (I braked hard on the way to it, or stopped in it earlier) is mine only while I stand
+   * within ownSpotM of it. Otherwise a stop ahead is a stop ahead: with the server fusion in the
+   * loop, a follower that braked firmly 120 m short of a stopped vehicle joined its hazard, lost the
+   * alert and heard "Road clear" while still rolling towards it (test/ownHazard.test.ts).
    */
   ownSpotM: 30,
   ownSpotMemoryMs: 600_000,
+  ownLeftSpeedMps: 2,
   /**
    * A hazard tail closer than my GPS accuracy (clamped to this range) is at my position: I am in
    * it or passing it, so it is not "ahead".
@@ -188,6 +196,15 @@ interface BookHazard {
   path: 'FAST' | 'CONFIRM';
   /** Phones behind this hazard: the reporter (FAST) or the fused reporters (CONFIRM; may be empty). */
   sids: readonly string[];
+}
+
+/** Where this phone reported its own stop (snapped position), and when. */
+interface OwnStop {
+  cw: string;
+  chainageM: number;
+  lat: number;
+  lon: number;
+  tMs: number;
 }
 
 /** Hazards known to this phone: raw reports (FAST) and fused band snapshots (CONFIRM). */
@@ -296,7 +313,8 @@ export class LivePipeline {
   private readonly seenRep = new RecentKeys();
   private readonly seenConfirm = new RecentKeys();
   private readonly ownIds = new Set<string>();
-  private ownSpots: Array<{ cw: string; chainageM: number; tMs: number }> = [];
+  /** My own STOPPED reports that I have not driven on from (see LIVE_TUNING.ownSpotM). */
+  private ownSpots: OwnStop[] = [];
   private fogOff: (() => void) | null = null;
   private fog: FogState | null = null;
   private lastFix: RecGpsLine | null = null;
@@ -423,16 +441,34 @@ export class LivePipeline {
       chainageNow = clamp(pos.chainageM + (speed * ageMs) / 1000, 0, cw?.lengthM ?? Infinity);
     }
 
-    this.ownSpots = this.ownSpots.filter((o) => nowMs - o.tMs <= LIVE_TUNING.ownSpotMemoryMs);
-    const isOwn = (h: HazardState) =>
-      (h.reporterSids?.includes(this.o.sid) ?? false) ||
-      this.ownIds.has(h.lastEventId) ||
-      this.ownSpots.some(
-        (o) =>
-          o.cw === h.cw &&
-          o.chainageM >= h.tailChainageM - LIVE_TUNING.ownSpotM &&
-          o.chainageM <= h.headChainageM + LIVE_TUNING.ownSpotM,
+    // My own stops: forgotten after ownSpotMemoryMs, or once I have driven on from them (along the
+    // road when I am matched to that carriageway, else in a straight line).
+    const fixNow = this.lastFix;
+    const drivenOn = (o: OwnStop): boolean => {
+      if (speed < LIVE_TUNING.ownLeftSpeedMps) return false;
+      if (pos && chainageNow !== null && pos.cw === o.cw)
+        return Math.abs(chainageNow - o.chainageM) > LIVE_TUNING.ownSpotM;
+      return (
+        fixNow !== null && haversineM(fixNow.lat, fixNow.lon, o.lat, o.lon) > LIVE_TUNING.ownSpotM
       );
+    };
+    this.ownSpots = this.ownSpots.filter(
+      (o) => nowMs - o.tMs <= LIVE_TUNING.ownSpotMemoryMs && !drivenOn(o),
+    );
+    const at = (cwId: string, chainageM: number, h: HazardState) =>
+      cwId === h.cw &&
+      chainageM >= h.tailChainageM - LIVE_TUNING.ownSpotM &&
+      chainageM <= h.headChainageM + LIVE_TUNING.ownSpotM;
+    const isOwn = (h: HazardState) =>
+      // I stopped here and have not driven on: I am in this queue.
+      this.ownSpots.some((o) => at(o.cw, o.chainageM, h)) ||
+      // I reported into it, I am at it and I am not driving (also covers a pipeline rebuilt on a
+      // street switch). While I am still driving, a stop ahead warns me whoever reported it.
+      (((h.reporterSids?.includes(this.o.sid) ?? false) || this.ownIds.has(h.lastEventId)) &&
+        speed < LIVE_TUNING.ownLeftSpeedMps &&
+        pos !== null &&
+        chainageNow !== null &&
+        at(pos.cw, chainageNow, h));
     const selfR = clamp(
       this.lastFix?.accuracyM ?? LIVE_TUNING.selfRadiusMaxM,
       LIVE_TUNING.selfRadiusMinM,
@@ -760,7 +796,14 @@ export class LivePipeline {
     }
     this.s.lastDetect = { kind: ev.kind, tMs: this.now(), published: true };
     this.ownIds.add(report.eventId);
-    this.ownSpots.push({ cw: report.cw, chainageM: report.chainageM, tMs: this.now() });
+    if (report.kind === 'STOPPED')
+      this.ownSpots.push({
+        cw: report.cw,
+        chainageM: report.chainageM,
+        lat: report.lat,
+        lon: report.lon,
+        tMs: this.now(),
+      });
     this.queue.push({
       topic: topics.rep(report.corridor, report.cw, report.band),
       report,

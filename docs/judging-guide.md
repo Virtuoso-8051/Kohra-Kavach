@@ -10,9 +10,9 @@
 
 | Time | Do this | You will see |
 |---|---|---|
-| 0:00 | Open [`/lab`](https://main.d25ilx3ub7036y.amplifyapp.com/lab) and press **Play the story** | A 46-second 3D film: dense fog, a truck stops, a pile-up forms, then the same fog and the same random seed with Kavach. |
-| 0:50 | Open [`/control`](https://main.d25ilx3ub7036y.amplifyapp.com/control) and press **Run Ghost Fleet** (a demo key may be requested: it is in the submission notes) | 300 simulated vehicles on the real Yamuna Expressway. They publish through AWS IoT Core; a truck stops; the warning wave travels back along a satellite map. |
-| 1:15 | `/lab`, **Monte Carlo** tab | The result of 16,800 simulated crashes run on AWS Step Functions, with confidence intervals. |
+| 0:00 | Open the [home page](https://main.d25ilx3ub7036y.amplifyapp.com/#story) and scroll to section 02; the film starts by itself | A 45-second narrated 3D film: dense fog, a truck stops, a pile-up forms, then the same fog with Kavach and how the warning travels through AWS. |
+| 0:50 | Open [`/control`](https://main.d25ilx3ub7036y.amplifyapp.com/control) and press **Run Ghost Fleet** | 300 simulated vehicles on the real Yamuna Expressway. They publish through AWS IoT Core; a truck stops; the warning wave travels back along a satellite map. |
+| 1:15 | Open [`/lab`](https://main.d25ilx3ub7036y.amplifyapp.com/lab), press **Play**, then the **Monte Carlo** tab | The same fog and the same random seed side by side, without and with Kavach; then the result of 16,800 simulated runs on AWS Step Functions, with confidence intervals. |
 | 1:30 | Open [`/drive`](https://main.d25ilx3ub7036y.amplifyapp.com/drive) on a phone | The driver's screen: speed, safe speed for the fog, the hazard-ahead bar, voice alerts. |
 
 Everything simulated carries a SIMULATED or DEMO badge.
@@ -29,7 +29,7 @@ Everything simulated carries a SIMULATED or DEMO badge.
 
 ### 2. Built on AWS
 
-All infrastructure is code (AWS CDK, 7 stacks, ap-south-1); `cdk destroy` removes it.
+All infrastructure is code (AWS CDK, 8 stacks, ap-south-1); `cdk destroy` removes it.
 
 | Service | Where to see it |
 |---|---|
@@ -53,7 +53,7 @@ Each service has a real job (see the table in the [README](../README.md#aws-serv
 - One link, no install, no sign-in. Works on a phone and a laptop (PWA, installable).
 - **Drive** is glanceable and voice-first: one big Start button, large speed and safe-speed readouts, Hindi and English toggle, automatic night palette, and a "Why this alert?" sheet that shows the formula and inputs.
 - **Control Room** is an ops wall: tilted satellite map, clickable 3D vehicles, a legend, and a plain-language panel.
-- **Fog Lab** has a one-button film for newcomers and sliders for experts.
+- **Fog Lab** runs the same fog twice, side by side, with one Play button for newcomers and sliders for experts.
 - Accessibility basics: keyboard navigation, reduced-motion support, labelled controls, 3D fallbacks when WebGL is unavailable.
 - **Evidence:** `/`, `/drive`, `/control`, `/lab`; browser tests in [`tests/e2e/playwright`](../tests/e2e/playwright).
 
@@ -73,6 +73,6 @@ Each service has a real job (see the table in the [README](../README.md#aws-serv
 
 ## Where to look if you only have a minute
 
-1. `/lab`, **Play the story**.
+1. Home page, section 02: the 45-second film.
 2. `/control`, **Run Ghost Fleet**.
 3. [`docs/judging-guide.md`](judging-guide.md) (this page) and the [README](../README.md) for the architecture diagram, the maths and the honest limits.

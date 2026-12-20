@@ -68,6 +68,30 @@ export function shouldAutoApply(pathname: string, needRefresh: boolean): boolean
   return needRefresh && pathname !== '/drive' && !pathname.startsWith('/drive/');
 }
 
+/** After a journey ends, a pending reload waits this long so Stop can finish (Test mode saves its recording). */
+export const RELOAD_AFTER_JOURNEY_MS = 8_000;
+
+/**
+ * Reload this page for a new build that became active (the Update button here, or another tab or
+ * window of the site that applied it: the new service worker then controls every open page). Never
+ * during a journey: the reload would end it silently, so it waits until the journey is over.
+ */
+export function reloadWhenIdle(
+  reload: () => void = () => window.location.reload(),
+  graceMs: number = RELOAD_AFTER_JOURNEY_MS,
+): void {
+  if (!useUpdateStore.getState().hold) {
+    reload();
+    return;
+  }
+  const off = useUpdateStore.subscribe((s) => {
+    if (s.hold) return;
+    off();
+    // A new journey may start meanwhile: check again after the grace period.
+    setTimeout(() => reloadWhenIdle(reload, graceMs), graceMs);
+  });
+}
+
 /** Registers the service worker (production builds only) and wires it into the update store. */
 export async function registerServiceWorker(): Promise<void> {
   if (!('serviceWorker' in navigator)) return;
@@ -75,6 +99,11 @@ export async function registerServiceWorker(): Promise<void> {
   const updateSW = registerSW({
     onNeedRefresh() {
       useUpdateStore.getState().setNeedRefresh(true);
+    },
+    // Without this the plugin reloads every open page as soon as any one of them activates the
+    // update, including a Drive page in the middle of a journey.
+    onNeedReload() {
+      reloadWhenIdle();
     },
     onRegisteredSW(_url, registration) {
       if (!registration) return;

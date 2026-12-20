@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { loadRuntimeConfig } from '../src/lib/config';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { loadRuntimeConfig, useConfigStore } from '../src/lib/config';
 
 const VALID = {
   stage: 'dev',
@@ -57,5 +57,33 @@ describe('loadRuntimeConfig', () => {
       throw new TypeError('Failed to fetch');
     });
     expect(r.status).toBe('error');
+  });
+});
+
+describe('config store: a failed fetch is retried, a loaded config is kept', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('first fetch fails (no network at start-up), the next load() fetches again and succeeds once', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockImplementation(
+        async () =>
+          new Response(JSON.stringify(VALID), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const first = await useConfigStore.getState().load();
+    expect(first.status).toBe('error');
+    expect(useConfigStore.getState().state.status).toBe('error');
+    const second = await useConfigStore.getState().load();
+    expect(second.status).toBe('ready');
+    expect(useConfigStore.getState().state.status).toBe('ready');
+    // Loaded: later calls reuse it, no further requests.
+    await useConfigStore.getState().load();
+    await useConfigStore.getState().load();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

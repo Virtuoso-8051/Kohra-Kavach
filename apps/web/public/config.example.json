@@ -3,7 +3,7 @@
   "region": "ap-south-1",
   "iotEndpoint": "xxxxxxxxxxxxxx-ats.iot.ap-south-1.amazonaws.com",
   "identityPoolId": "ap-south-1:00000000-0000-0000-0000-000000000000",
-  "apiBaseUrl": "https://xxxxxxxxxx.execute-api.ap-south-1.amazonaws.com/v1",
+  "apiBaseUrl": "https://xxxxxxxxxx.execute-api.ap-south-1.amazonaws.com",
   "mapStyleUrl": "https://maps.geo.ap-south-1.amazonaws.com/v2/styles/Standard/descriptor?key=REPLACE_ME&color-scheme=Light",
   "satelliteStyleUrl": "https://maps.geo.ap-south-1.amazonaws.com/v2/styles/Hybrid/descriptor?key=REPLACE_ME",
   "buildId": "local"

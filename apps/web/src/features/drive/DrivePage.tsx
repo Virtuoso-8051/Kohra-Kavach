@@ -21,6 +21,7 @@ import { Link } from 'react-router';
 import { StatusChip } from '../../components/StatusChip';
 import { beep, primeBeep } from '../../lib/audio/beep';
 import { VOICE_CLIP } from '../../lib/audio/voiceLibrary';
+import { bundleLabel } from '../../lib/bundle';
 import { loadCorridorIndex, nearestCorridor } from '../../lib/corridors';
 import { useDevMode } from './devMode';
 import { locationApiFrom } from './nav/locationApi';
@@ -877,7 +878,7 @@ export function DrivePage() {
                       data-testid="version-label"
                       className="self-start text-[11px] text-d-muted"
                     >
-                      {ds(lang, 'version', { v: (cfg?.buildId ?? 'dev').slice(0, 16) })}
+                      {ds(lang, 'version', { v: bundleLabel() })}
                     </button>
                   </div>
                 )

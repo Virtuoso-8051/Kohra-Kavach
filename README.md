@@ -32,7 +32,7 @@ It brings that protection to the vehicles already on the road, on the phone the 
 
 1. **Drive** (`/drive`): a navigation-style screen for a phone on the dashboard. It shows speed, the physics-based **safe speed for the current fog**, and a hazard-ahead bar. It speaks alerts from a pre-recorded Hindi and English voice library, can search a destination and route to it (Amazon Location), and dims to a night palette after sunset. Detection runs on the phone: sensor fusion (GPS plus accelerometer), map matching to the correct carriageway, and a hard-brake / stopped detector.
 2. **Control Room** (`/control`): a tilted satellite map of the real road with 3D vehicles, pulsing hazards, the warning wave travelling back along the road, flow-speed strip, fog bands, KPIs and an incident feed. The **Ghost Fleet** button starts 300 simulated vehicles on the Yamuna Expressway through the real AWS pipeline.
-3. **Fog Lab** (`/lab`): an interactive 3D simulator. Same fog and same random seed, without and with Kavach. The scripted **Play the story** film, sliders, a Monte Carlo tab (results of 16,800 runs on AWS) and a Parameters & Sources tab.
+3. **Fog Lab** (`/lab`): an interactive 3D simulator. Same fog and same random seed, without and with Kavach, side by side, with sliders, a Monte Carlo tab (results of 16,800 runs on AWS) and a Parameters & Sources tab.
 4. **Landing** (`/`): the story, the sourced numbers, the AWS stack and an honest-limits section.
 
 Two ideas keep it useful on day one:
@@ -87,7 +87,7 @@ flowchart LR
 
   LOC["Amazon Location Service<br/>satellite + light maps, places, routes"]
   POLLY["Amazon Polly<br/>Hindi + English voice clips<br/>generated at build time"]
-  CDK["AWS CDK<br/>7 stacks, one command"]
+  CDK["AWS CDK<br/>8 stacks, one command"]
 
   AMP --> DRIVE
   AMP --> CTRL
@@ -145,18 +145,20 @@ Other paths: **flow** (telemetry, Kinesis, flow Lambda, retained flow state), **
 | **Amazon DynamoDB** | Hazards, reports (dedupe), flow, fog and run state, with TTL so nothing lingers. |
 | **Amazon Kinesis Data Streams** | Buffers reports and telemetry for the flow analyser and the lake. Provisioned, one shard. |
 | **Amazon Data Firehose** and **Amazon S3** | Streams every message into a data lake (gzip JSON lines, 14-day expiry). S3 also holds simulation results and the opt-in flight recordings. |
-| **AWS Step Functions** | The **Monte Carlo** workflow (a Distributed Map of 168 children, 100 runs each, with an explicit concurrency limit and retries) and the **Scenario** workflow that runs the Ghost Fleet. |
+| **AWS Step Functions** | The **Monte Carlo** workflow (a Distributed Map of 168 children, 100 runs each, with an explicit concurrency limit and retries), the **Scenario** workflow that runs the Ghost Fleet, and the **incident** workflow (email, wait for the operator's acknowledgement, escalate). |
+| **Amazon SNS** | Emails of the incident workflow (incident opened, suspected accident, dispatch request). In this prototype they go to a demo inbox that stands in for the control room. |
+| **Amazon Cognito** (User Pool) | Operator sign-in for the Control Room. The acknowledge route requires its token and the `operators` group. |
 | **Amazon EventBridge** (bus and Scheduler) | Scheduler runs the fusion tick (1 min) and fog ingest (10 min). The `kavach-events` bus carries `IncidentOpened` events. |
 | **Amazon API Gateway** (HTTP API) | `/v1`: time sync, corridors, current state, run start and status, recording uploads. Throttled per route. |
 | **Amazon Location Service** | Satellite and light vector maps (MapLibre), destination search (Places) and car routes (Routes), using a referrer-restricted API key. |
 | **Amazon Polly** | Neural Hindi (hi-IN) and Indian English (en-IN) voice, Kajal. About 30 clips per language are synthesised once at build time and cached offline in the PWA. |
 | **AWS Amplify Hosting** | HTTPS hosting of the PWA, deployed as a zip by a script. |
 | **Amazon CloudWatch** and **AWS X-Ray** | Alert-latency metrics (fast and confirm) written straight from IoT Rules; logs and traces for the Lambdas and workflows. |
-| **AWS CDK / CloudFormation / IAM** | Seven stacks (`KkWeb`, `KkData`, `KkRealtime`, `KkMaps`, `KkWorkflows`, `KkApi`, `KkPipeline`), least-privilege role per function, cdk-nag checks, every resource tagged `project=kohra-kavach`. `cdk destroy` removes everything. |
+| **AWS CDK / CloudFormation / IAM** | Eight stacks (`KkWeb`, `KkData`, `KkRealtime`, `KkMaps`, `KkWorkflows`, `KkPipeline`, `KkIncidents`, `KkApi`), least-privilege role per function, cdk-nag checks, every resource tagged `project=kohra-kavach`. `cdk destroy` removes everything. |
 
 Not used on purpose: EC2, VPC and NAT, load balancers, RDS, OpenSearch, SageMaker. It is serverless apart from one small Kinesis shard, so almost nothing sits idle.
 
-Designed but not deployed in this submission: an operator incident workflow (acknowledge, escalate, after-action report) and email alerts. The `IncidentOpened` events it would consume are already emitted.
+Also deployed (stack `KkIncidents`): an operator incident workflow. When vehicles stop together an incident opens and an email goes out (Amazon SNS); the nodal officer signs in (Amazon Cognito user pool) and acknowledges it in the Control Room; an incident nobody acknowledges escalates, and a suspected accident (vehicles still stopped after a minute) sends a dispatch-request email by itself if the officer does not answer (AWS Step Functions). In this prototype the emails go to a demo inbox that stands in for the control room.
 
 ## The maths
 
@@ -235,7 +237,7 @@ At 30 m visibility, full adoption cuts collisions from 17.4 to 1.46 (**-92%**). 
 | `apps/web` | React + Vite PWA: landing, Drive, Control Room, Fog Lab |
 | `packages/core` | Shared TypeScript library with tests: protocol (zod), geo, detect, alert, fusion, flow, fog, sim, parameter registry |
 | `services` | Lambda handlers: fusion, flow, fog, API, Ghost Fleet, Monte Carlo |
-| `infra` | AWS CDK app (7 stacks) with assertion tests |
+| `infra` | AWS CDK app (8 stacks) with assertion tests |
 | `tools` | `corridor` (OSM to road JSON), `voice` (Polly clips), `web-config`, `deploy-web`, `rehearsal` (latency test), `replay`, `smoke` |
 | `data/corridors` | Road geometry (ODbL) |
 | `tests/e2e/playwright` | Browser tests, also used to capture the demo video |
@@ -260,7 +262,7 @@ You need an AWS account, credentials for it, and a CDK bootstrap in `ap-south-1`
 ```bash
 cd infra
 npx cdk bootstrap
-npx cdk deploy --all                              # KkWeb, KkData, KkRealtime, KkMaps, KkWorkflows, KkApi, KkPipeline
+npx cdk deploy --all                              # KkWeb, KkData, KkRealtime, KkMaps, KkWorkflows, KkPipeline, KkIncidents, KkApi
 cd ..
 npx tsx tools/web-config/build.ts                 # stack outputs -> apps/web/public/config.json
 npm run build -w @kk/web

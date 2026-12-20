@@ -9,8 +9,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 class FakeClient extends EventEmitter {
   connected = false;
   ended = false;
-  subscribe(_t: string[], _o: unknown, cb?: (err: Error | null, granted: unknown[]) => void) {
-    cb?.(null, []);
+  /** Every SUBSCRIBE sent (the filters of each packet). */
+  subscribes: string[][] = [];
+  /** The next this-many SUBSCRIBE packets are refused (as IoT Core does when it throttles). */
+  refuseNext = 0;
+  subscribe(t: string[], _o: unknown, cb?: (err: Error | null, granted: unknown[]) => void) {
+    this.subscribes.push([...t]);
+    if (this.refuseNext > 0) {
+      this.refuseNext--;
+      cb?.(new Error('Subscribe error: Quota exceeded'), []);
+      return;
+    }
+    cb?.(
+      null,
+      t.map((topic) => ({ topic, qos: 1 })),
+    );
   }
   unsubscribe() {}
   publish(_t: string, _p: string, _o: unknown, cb?: (err?: Error) => void) {
@@ -44,7 +57,13 @@ vi.mock('../src/lib/realtime/presign', () => ({
 }));
 
 import { createEventBus, type BusEvent } from '../src/lib/events/bus';
-import { RealtimeManager, STALL_AFTER_MS, useRealtimeStore } from '../src/lib/realtime/manager';
+import {
+  RealtimeManager,
+  STALL_AFTER_MS,
+  SUBSCRIBE_RETRIES,
+  SUBSCRIBE_RETRY_MS,
+  useRealtimeStore,
+} from '../src/lib/realtime/manager';
 
 const config = {
   stage: 'test',
@@ -119,6 +138,58 @@ describe('MQTT stall watchdog', () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(c.ended).toBe(false);
     expect(useRealtimeStore.getState().status).toBe('connected');
+    m.disconnect();
+  });
+});
+
+describe('a refused SUBSCRIBE is sent again (a throttled band subscription must not leave the phone deaf)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    clients.length = 0;
+    useRealtimeStore.setState({ status: 'idle', attempt: 0, lastError: null, lastRxMs: null });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('retries the refused filter, then stays quiet once it is granted', async () => {
+    const m = new RealtimeManager(createEventBus());
+    m.connect(config);
+    const c = await connected();
+    c.refuseNext = 1;
+    m.subscribe('kk/v1/haz/c/sb/3', schema, () => undefined);
+    expect(c.subscribes).toEqual([['kk/v1/haz/c/sb/3']]);
+    expect(useRealtimeStore.getState().lastError).toMatch(/Quota exceeded/);
+    await vi.advanceTimersByTimeAsync(SUBSCRIBE_RETRY_MS);
+    expect(c.subscribes).toEqual([['kk/v1/haz/c/sb/3'], ['kk/v1/haz/c/sb/3']]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(c.subscribes).toHaveLength(2);
+    expect(useRealtimeStore.getState().status).toBe('connected');
+    m.disconnect();
+  });
+
+  it('does not retry a filter that is no longer wanted, and gives up after the last retry with a note', async () => {
+    const events: BusEvent[] = [];
+    const bus = createEventBus();
+    bus.onAny((e) => events.push(e));
+    const m = new RealtimeManager(bus);
+    m.connect(config);
+    const c = await connected();
+    // Band changed before the retry: the old topic is dropped, nothing is sent again.
+    c.refuseNext = 1;
+    const off = m.subscribe('kk/v1/rep/c/sb/1', schema, () => undefined);
+    off();
+    await vi.advanceTimersByTimeAsync(SUBSCRIBE_RETRY_MS * 4);
+    expect(c.subscribes).toEqual([['kk/v1/rep/c/sb/1']]);
+
+    // Always refused (e.g. not authorised): 1 + SUBSCRIBE_RETRIES attempts, then a note, no loop.
+    c.subscribes = [];
+    c.refuseNext = 100;
+    m.subscribe('kk/v1/rep/c/sb/2', schema, () => undefined);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(c.subscribes).toHaveLength(1 + SUBSCRIBE_RETRIES);
+    expect(events.some((e) => e.type === 'note' && /subscribe failed/.test(e.text))).toBe(true);
+    expect(c.ended).toBe(false);
     m.disconnect();
   });
 });

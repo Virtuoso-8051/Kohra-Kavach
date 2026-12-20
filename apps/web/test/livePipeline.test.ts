@@ -239,55 +239,122 @@ describe('live pipeline (synthetic two-vehicle trace on test-highway-b sb)', () 
 });
 
 describe('live pipeline: fused hazards this phone reported (reporterSids)', () => {
-  it('ignores a fused hazard whose reporterSids include my sid; alerts when only others reported it', async () => {
+  // A fused hazard 950-1000 m, as the fusion Lambda publishes it.
+  const band = (nowMs: number, reporterSids: string[]) => ({
+    v: 1 as const,
+    type: 'hazband' as const,
+    corridor: 'test-highway-b',
+    cw: CW,
+    band: 0,
+    publishedMs: nowMs,
+    hazards: [
+      {
+        hazardId: 'hz-000002',
+        corridor: 'test-highway-b',
+        cw: CW,
+        band: 0,
+        status: 'CONFIRMED' as const,
+        headChainageM: 1000,
+        tailChainageM: 950,
+        tailSpeedMps: 0,
+        confidence: 0.9,
+        vehicles: 2,
+        kinds: ['STOPPED' as const],
+        lat: 25.57,
+        lon: 85.12,
+        firstSeenMs: nowMs - 2000,
+        updatedMs: nowMs,
+        expiresMs: nowMs + 600_000,
+        lastReportTDetectMs: nowMs - 800,
+        lastEventId: '11111111-2222-4333-8444-555555555558',
+        demo: true,
+        reporterSids,
+      },
+    ],
+  });
+
+  it('standing at a hazard that lists my sid: ignored (I am in that queue); alerts when only others reported it', async () => {
+    const { broker, follower, advance, now } = setup();
+    // Creep up to 925 m (25 m before the tail) below the stop-arming speed, so this phone makes no
+    // stop report of its own, and stand there.
+    for (let i = 0; i < 4; i++) {
+      advance(1000);
+      follower.pipeline.onGps(fixAt(913 + i * 3, 3, now()));
+    }
+    for (let i = 0; i < 8; i++) {
+      advance(1000);
+      follower.pipeline.onGps(fixAt(925, 0, now()));
+    }
+    await settle();
+    expect(broker.log.some((m) => m.topic.startsWith('kk/v1/rep/'))).toBe(false);
+    broker.publish(
+      topics.haz('test-highway-b', CW, 0),
+      band(now(), ['s-lead-0001', 's-follow-001']),
+      true,
+      null,
+    );
+    await settle();
+    expect(follower.pipeline.tick().speedMps).toBeLessThan(1);
+    expect(follower.pipeline.tick().alert.hazard).toBeNull();
+
+    broker.publish(topics.haz('test-highway-b', CW, 0), band(now(), ['s-lead-0001']), true, null);
+    await settle();
+    expect(follower.pipeline.tick().alert.hazard?.hazardId).toBe('hz-000002');
+  });
+
+  it('standing where I reported my own stop: a hazard around that spot is mine even if it does not list me', async () => {
+    const { broker, follower, advance, now } = setup();
+    // Drive at 8 m/s (arms the stop detector), stop at 925 m: this phone reports STOPPED there.
+    for (let i = 0; i < 4; i++) {
+      advance(1000);
+      follower.pipeline.onGps(fixAt(901 + i * 8, 8, now()));
+    }
+    for (let i = 0; i < 8; i++) {
+      advance(1000);
+      follower.pipeline.onGps(fixAt(925, 0, now()));
+      follower.pipeline.tick();
+      await settle();
+    }
+    const own = broker.log.filter((m) => m.topic.startsWith('kk/v1/rep/'));
+    // (The instant 8 -> 0 m/s of this synthetic trace is also a hard brake.)
+    expect(own.map((m) => (m.payload as HazardReport).kind)).toContain('STOPPED');
+    broker.publish(topics.haz('test-highway-b', CW, 0), band(now(), ['s-lead-0001']), true, null);
+    await settle();
+    expect(follower.pipeline.tick().alert.hazard).toBeNull();
+
+    // Driving on from it (more than 30 m away at 2 m/s or more): the stop is forgotten, so a hazard
+    // further ahead that was built around it warns like any other.
+    for (let i = 1; i <= 6; i++) {
+      advance(1000);
+      follower.pipeline.onGps(fixAt(925 + i * 8, 8, now()));
+      follower.pipeline.tick();
+    }
+    const ahead = band(now(), ['s-lead-0001']);
+    ahead.hazards[0]!.tailChainageM = 1150;
+    ahead.hazards[0]!.headChainageM = 1160;
+    broker.publish(topics.haz('test-highway-b', CW, 0), ahead, true, null);
+    await settle();
+    const frame = follower.pipeline.tick();
+    expect(frame.alert.hazard?.hazardId).toBe('hz-000002');
+    expect(['WARNING', 'CRITICAL']).toContain(frame.alert.level);
+  });
+
+  it('driving towards a hazard that lists my sid (I braked hard on the way, or stopped in it earlier): still warned', async () => {
     const { broker, follower, advance, now } = setup();
     for (let i = 0; i < 4; i++) {
       advance(1000);
       follower.pipeline.onGps(fixAt(300 + i * 8, 8, now()));
     }
-    const hazard = (reporterSids: string[]) => ({
-      hazardId: 'hz-000002',
-      corridor: 'test-highway-b',
-      cw: CW,
-      band: 0,
-      status: 'CONFIRMED' as const,
-      headChainageM: 1000,
-      tailChainageM: 950,
-      tailSpeedMps: 0,
-      confidence: 0.9,
-      vehicles: 2,
-      kinds: ['STOPPED' as const],
-      lat: 25.57,
-      lon: 85.12,
-      firstSeenMs: now() - 2000,
-      updatedMs: now(),
-      expiresMs: now() + 600_000,
-      lastReportTDetectMs: now() - 800,
-      lastEventId: '11111111-2222-4333-8444-555555555558',
-      demo: true,
-      reporterSids,
-    });
-    const band = (reporterSids: string[]) => ({
-      v: 1 as const,
-      type: 'hazband' as const,
-      corridor: 'test-highway-b',
-      cw: CW,
-      band: 0,
-      publishedMs: now(),
-      hazards: [hazard(reporterSids)],
-    });
     broker.publish(
       topics.haz('test-highway-b', CW, 0),
-      band(['s-lead-0001', 's-follow-001']),
+      band(now(), ['s-lead-0001', 's-follow-001']),
       true,
       null,
     );
     await settle();
-    expect(follower.pipeline.tick().alert.hazard).toBeNull();
-
-    broker.publish(topics.haz('test-highway-b', CW, 0), band(['s-lead-0001']), true, null);
-    await settle();
-    expect(follower.pipeline.tick().alert.hazard?.hazardId).toBe('hz-000002');
+    const frame = follower.pipeline.tick();
+    expect(frame.alert.hazard?.hazardId).toBe('hz-000002');
+    expect(frame.alert.gapM).toBeGreaterThan(600);
   });
 });
 
